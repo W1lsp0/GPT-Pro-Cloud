@@ -1,4 +1,4 @@
-# GPT-Pro on Cloud —— 独立产品。
+# ProfileDock —— 独立浏览器环境。
 # gateway 是唯一入口；desktop-a 是内置席位。额外账号在面板里添加，
 # 由 gateway 经 docker.sock 克隆同一桌面镜像，不必再改这份 compose。
 
@@ -8,7 +8,7 @@ x-desktop-env: &desktop-env
   TZ: ${TZ:-Asia/Shanghai}
   CUSTOM_USER: abc
   PASSWORD: ${VNC_PASSWORD:-gpc-internal}
-  TITLE: GPT Pro
+  TITLE: ProfileDock Browser
   START_URL: ${START_URL:-https://chatgpt.com}
   BROWSER_LOCALE: ${BROWSER_LOCALE:-en-US}
   PROXY_URL: ${PROXY_URL:-}
@@ -16,7 +16,7 @@ x-desktop-env: &desktop-env
 
 x-desktop: &desktop
   build: ./docker
-  image: ghcr.io/jingxuankang/gpt-pro-cloud-desktop:latest
+  image: ghcr.io/w1lsp0/profiledock-desktop:latest
   # Chromium 的 setuid sandbox 需要创建内部 PID/网络命名空间。
   # 主浏览器仍以 abc 运行且无 effective capability；渲染器另有 Chromium seccomp。
   cap_add:
@@ -36,7 +36,7 @@ services:
     build:
       context: .
       dockerfile: gateway/Dockerfile
-    image: ghcr.io/jingxuankang/gpt-pro-cloud-gateway:latest
+    image: ghcr.io/w1lsp0/profiledock-gateway:latest
     container_name: gpt-pro-cloud-gateway
     environment:
       - PORT=8080

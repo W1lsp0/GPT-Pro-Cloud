@@ -216,7 +216,7 @@ except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as error
 target.mkdir(parents=True, exist_ok=True)
 manifest = {
     "manifest_version": 3,
-    "name": "GPT-Pro Cloud Fixed Environment",
+    "name": "ProfileDock Fixed Environment",
     "version": "1.0.0",
     "description": "Applies the stable location and WebRTC policy selected from the account proxy exit.",
     "permissions": ["privacy"],

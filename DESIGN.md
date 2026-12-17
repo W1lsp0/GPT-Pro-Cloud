@@ -1,8 +1,8 @@
-# GPT-Pro Cloud interface direction
+# ProfileDock interface direction
 
 ## Product mode
 
-GPT-Pro Cloud is an authenticated browser workbench. The primary task is selecting a browser environment and opening it with the correct account, proxy, location, and persistent profile.
+ProfileDock is an authenticated browser workbench. The primary task is selecting a browser environment and opening it with the correct account, proxy, location, and persistent profile.
 
 ## Visual direction
 

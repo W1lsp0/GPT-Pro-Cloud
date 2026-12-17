@@ -1,6 +1,6 @@
-# GPT-Pro Cloud deployment
+# ProfileDock deployment
 
-This file covers the operational details for the current browser-environment model. The end-user overview is in [README.zh-CN.md](README.zh-CN.md) and [README.md](README.md).
+This file covers the operational details for the current browser-environment model. The default overview is in [README.md](README.md). The optional English version is [README.en.md](README.en.md).
 
 ## Services
 
@@ -29,15 +29,13 @@ docker compose up -d --build
 
 The first visit to `http://127.0.0.1:36090` opens the administrator setup wizard unless `AUTH_PASSWORD` already created an administrator. The gateway needs `/var/run/docker.sock` to create environments added from the management page.
 
-For a published image workflow, use:
+The deployment helper builds the current source tree and starts Compose:
 
 ```bash
-docker compose pull
-docker compose up -d
 ./scripts/up.sh
 ```
 
-The default images are `ghcr.io/jingxuankang/gpt-pro-cloud-gateway:latest` and `ghcr.io/jingxuankang/gpt-pro-cloud-desktop:latest`. The helper loads `.env`, pulls the GHCR images, and starts Compose. Build locally when the image tag does not match the source tree.
+It loads `.env`, builds the gateway and desktop images, and starts the stack. The equivalent command is `docker compose up -d --build`.
 
 ## Browser environment lifecycle
 

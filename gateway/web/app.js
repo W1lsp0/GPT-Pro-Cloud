@@ -161,7 +161,7 @@ function renderBoot() {
 
 function renderLogin() {
   return `<div class="auth">
-    <div class="auth-brand">${MARK}<span>GPT&#8209;Pro Cloud</span></div>
+    <div class="auth-brand">${MARK}<span>ProfileDock</span></div>
     <form class="auth-card" id="login-form">
       <h1>欢迎回来</h1>
       <p class="hint">登录以使用团队的浏览器环境</p>
@@ -176,7 +176,7 @@ function renderLogin() {
 
 function renderSetup() {
   return `<div class="auth">
-    <div class="auth-brand">${MARK}<span>GPT&#8209;Pro Cloud</span></div>
+    <div class="auth-brand">${MARK}<span>ProfileDock</span></div>
     <form class="auth-card" id="setup-form">
       <h1>创建管理员</h1>
       <p class="hint">首次部署：设置管理员账号，之后用它登录并邀请成员</p>
@@ -198,7 +198,7 @@ function shell(inner) {
       : "";
   return `<div class="app">
     <header class="top">
-      <a href="#/" class="brand">${MARK}<span>GPT&#8209;Pro Cloud</span></a>
+      <a href="#/" class="brand">${MARK}<span>ProfileDock</span></a>
       <a href="#/" class="top-link ${state.view === "home" ? "on" : ""}">工作台</a>
       ${admin}
       <span class="top-sep"></span>
@@ -1732,7 +1732,7 @@ async function openDesk(id, workspaceId, view = "page") {
   state.seatId = r.seat?.id || null;
   state.workspaceId = actualWorkspaceId || null;
   state.workspaceUrl = view === "desktop" ? "" : r.startUrl || state.workspaceUrl || "";
-  document.title = `${deskName(id)}${state.workspaceUrl && !/chatgpt\.com/i.test(state.workspaceUrl) ? ` · ${new URL(state.workspaceUrl).hostname}` : ""} - GPT-Pro Cloud`;
+  document.title = `${deskName(id)}${state.workspaceUrl && !/chatgpt\.com/i.test(state.workspaceUrl) ? ` · ${new URL(state.workspaceUrl).hostname}` : ""} - ProfileDock`;
   setHash(actualWorkspaceId ? `/desk/${id}/${actualWorkspaceId}` : `/desk/${id}`);
 }
 
@@ -2347,7 +2347,7 @@ window.addEventListener("hashchange", () => {
   const leavingDesk = state.view === "desk" && !location.hash.replace(/^#/, "").startsWith("/desk/");
   route();
   if (leavingDesk) dropPresence();
-  if (state.view !== "desk") document.title = "GPT-Pro Cloud";
+  if (state.view !== "desk") document.title = "ProfileDock";
   render();
   if (state.view === "settings" && state.me?.role === "admin" && !state.browserStatus) refreshBrowserStatus();
 });

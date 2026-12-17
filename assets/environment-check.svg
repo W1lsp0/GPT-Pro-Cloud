@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="620" viewBox="0 0 1200 620" role="img" aria-label="ProfileDock browser environment checks">
+  <style>.sans{font-family:ui-sans-serif,-apple-system,"Segoe UI",Arial,sans-serif}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}.ink{fill:#1b1a17}.muted{fill:#747168}.blue{fill:#2563eb}.green{fill:#198754}.amber{fill:#b45309}.line{stroke:#dedbd1}</style>
+  <rect width="1200" height="620" fill="#f7f6f2"/>
+  <rect x="44" y="32" width="1112" height="556" rx="16" fill="#fff" stroke="#dedbd1"/>
+  <text x="82" y="92" class="sans muted" font-size="12" letter-spacing="2">设置 / 浏览器环境</text>
+  <text x="82" y="139" class="sans ink" font-size="34" font-weight="700">代理与环境检测</text>
+  <text x="82" y="171" class="sans muted" font-size="15">每次更换代理后重新生成位置、语言和网络隐私状态</text>
+  <rect x="82" y="214" width="1036" height="86" rx="10" fill="#f7f9fc" stroke="#e1e6ed"/>
+  <text x="108" y="247" class="sans ink" font-size="14" font-weight="700">固定代理</text>
+  <text x="108" y="275" class="mono blue" font-size="13">socks5://mihomo:7890</text>
+  <rect x="906" y="238" width="176" height="36" rx="8" fill="#1b1a17"/><text x="994" y="261" text-anchor="middle" class="sans" fill="#fff" font-size="13">重新同步当前代理</text>
+  <text x="82" y="348" class="sans ink" font-size="18" font-weight="700">浏览器环境检测</text>
+  <rect x="82" y="374" width="320" height="56" rx="9" fill="#edf8f1"/><circle cx="108" cy="402" r="7" fill="#198754"/><text x="128" y="407" class="sans green" font-size="14" font-weight="600">固定代理</text><text x="330" y="407" text-anchor="end" class="sans green" font-size="13">已启用</text>
+  <rect x="420" y="374" width="320" height="56" rx="9" fill="#edf8f1"/><circle cx="446" cy="402" r="7" fill="#198754"/><text x="466" y="407" class="sans green" font-size="14" font-weight="600">时区与语言</text><text x="668" y="407" text-anchor="end" class="sans green" font-size="13">已启用</text>
+  <rect x="758" y="374" width="360" height="56" rx="9" fill="#fff6e9"/><circle cx="784" cy="402" r="7" fill="#b45309"/><text x="804" y="407" class="sans amber" font-size="14" font-weight="600">位置与 WebRTC</text><text x="1080" y="407" text-anchor="end" class="sans amber" font-size="13">等待实测</text>
+  <rect x="82" y="466" width="1036" height="76" rx="9" fill="#fbfaf7" stroke="#dedbd1"/>
+  <text x="108" y="496" class="sans ink" font-size="14" font-weight="700">浏览器实测</text>
+  <text x="108" y="522" class="sans muted" font-size="13">出口国家 · 时区 · 语言 · 粗粒度位置 · WebRTC · webdriver · 指纹摘要</text>
+  <rect x="954" y="486" width="128" height="36" rx="8" fill="#eaf2ff"/><text x="1018" y="509" text-anchor="middle" class="sans blue" font-size="13" font-weight="600">开始实测</text>
+</svg>

@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="660" viewBox="0 0 1200 660" role="img" aria-label="ProfileDock browser environment overview">
+  <style>
+    .sans{font-family:ui-sans-serif,-apple-system,"Segoe UI",Arial,sans-serif}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}.ink{fill:#1b1a17}.muted{fill:#6d6a62}.line{stroke:#dedbd1}.blue{fill:#2563eb}.green{fill:#198754}.amber{fill:#b45309}
+  </style>
+  <rect width="1200" height="660" fill="#f7f6f2"/>
+  <rect x="32" y="28" width="1136" height="604" rx="18" fill="#fff" stroke="#dedbd1"/>
+  <rect x="32" y="28" width="1136" height="66" rx="18" fill="#fbfaf7"/>
+  <path d="M32 94h1136" stroke="#dedbd1"/>
+  <circle cx="67" cy="61" r="14" fill="#1b1a17"/>
+  <path d="M71 48c1 8 5 12 13 13v3c-8 1-12 5-13 13h-3c-1-8-5-12-13-13v-3c8-1 12-5 13-13z" fill="#fff"/>
+  <text x="94" y="67" class="sans ink" font-weight="700" font-size="19">ProfileDock</text>
+  <text x="867" y="67" class="sans blue" font-size="14" font-weight="600">工作台</text>
+  <text x="946" y="67" class="sans muted" font-size="14">管理</text>
+  <text x="1000" y="67" class="sans muted" font-size="14">设置</text>
+  <circle cx="1110" cy="61" r="17" fill="#dcefe6"/><text x="1110" y="66" text-anchor="middle" class="sans green" font-size="13" font-weight="700">A</text>
+  <text x="88" y="154" class="sans muted" font-size="12" letter-spacing="2">工作台</text>
+  <text x="88" y="198" class="sans ink" font-size="34" font-weight="700">浏览器环境</text>
+  <text x="88" y="229" class="sans muted" font-size="15">每个环境拥有独立 Profile、固定代理和持久化站点数据</text>
+  <rect x="88" y="276" width="318" height="250" rx="14" fill="#fff" stroke="#dedbd1"/>
+  <circle cx="119" cy="314" r="8" fill="#198754"/><text x="140" y="320" class="sans green" font-size="13" font-weight="600">环境就绪</text>
+  <text x="112" y="366" class="sans ink" font-size="22" font-weight="700">Research Browser</text>
+  <text x="112" y="398" class="sans muted" font-size="14">独立 Chromium Profile</text>
+  <rect x="112" y="424" width="132" height="28" rx="7" fill="#eaf2ff"/><text x="178" y="443" text-anchor="middle" class="sans blue" font-size="12">代理已同步</text>
+  <rect x="252" y="424" width="116" height="28" rx="7" fill="#edf8f1"/><text x="310" y="443" text-anchor="middle" class="sans green" font-size="12">Profile 独立</text>
+  <text x="112" y="484" class="mono muted" font-size="12">America/Los_Angeles · en-US</text>
+  <rect x="112" y="498" width="256" height="1" fill="#eeeae1"/>
+  <rect x="112" y="520" width="256" height="1" fill="#eeeae1"/>
+  <text x="112" y="548" class="sans blue" font-size="14" font-weight="600">打开环境 →</text>
+  <rect x="432" y="276" width="318" height="250" rx="14" fill="#fff" stroke="#dedbd1"/>
+  <circle cx="463" cy="314" r="8" fill="#b45309"/><text x="484" y="320" class="sans amber" font-size="13" font-weight="600">等待代理同步</text>
+  <text x="456" y="366" class="sans ink" font-size="22" font-weight="700">General Browser</text>
+  <text x="456" y="398" class="sans muted" font-size="14">ChatGPT 只是默认网址</text>
+  <rect x="456" y="424" width="140" height="28" rx="7" fill="#fff6e9"/><text x="526" y="443" text-anchor="middle" class="sans amber" font-size="12">位置待检测</text>
+  <rect x="604" y="424" width="116" height="28" rx="7" fill="#f1f0ec"/><text x="662" y="443" text-anchor="middle" class="sans muted" font-size="12">3 个窗口</text>
+  <text x="456" y="484" class="mono muted" font-size="12">等待固定代理</text>
+  <rect x="456" y="520" width="256" height="42" rx="8" fill="#1b1a17"/><text x="584" y="546" text-anchor="middle" class="sans" fill="#fff" font-size="14" font-weight="600">打开环境</text>
+  <rect x="776" y="276" width="318" height="250" rx="14" fill="#fbfaf7" stroke="#dedbd1" stroke-dasharray="5 5"/>
+  <circle cx="935" cy="353" r="26" fill="#fff" stroke="#dedbd1"/><text x="935" y="363" text-anchor="middle" class="sans ink" font-size="28">+</text>
+  <text x="935" y="422" text-anchor="middle" class="sans ink" font-size="18" font-weight="600">新增浏览器环境</text>
+  <text x="935" y="451" text-anchor="middle" class="sans muted" font-size="13">可选导入 Session Cookie</text>
+  <text x="88" y="584" class="mono muted" font-size="12">OVERVIEW · ISOLATED PROFILE · FIXED PROXY · ANY URL</text>
+</svg>

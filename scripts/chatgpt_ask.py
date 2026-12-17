@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Send a prompt and local files to the ChatGPT conversation open in GPT-Pro Cloud."""
+"""Send a prompt and local files to the ChatGPT conversation open in ProfileDock."""
 
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ class GptProClient:
     def __init__(self, base_url: str, *, insecure: bool = False, ca_file: str | None = None) -> None:
         parsed = urlsplit(base_url if "://" in base_url else f"https://{base_url}")
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-            raise ValueError("Invalid GPT-Pro Cloud URL")
+            raise ValueError("Invalid ProfileDock URL")
         path = parsed.path.rstrip("/")
         self.base_url = urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
 
@@ -68,7 +68,7 @@ class GptProClient:
                 message = raw or error.reason
             raise ApiError(str(message), error.code) from error
         except URLError as error:
-            raise ApiError(f"Cannot connect to GPT-Pro Cloud: {error.reason}") from error
+            raise ApiError(f"Cannot connect to ProfileDock: {error.reason}") from error
 
     def login(self, username: str, password: str) -> None:
         self.request("/api/login", method="POST", body={"username": username, "password": password})
@@ -150,9 +150,9 @@ def normalize_conversation_url(value: str | None) -> str | None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Send a question and files to the ChatGPT conversation currently open in GPT-Pro Cloud.",
+        description="Send a question and files to the ChatGPT conversation currently open in ProfileDock.",
     )
-    parser.add_argument("--url", default=DEFAULT_BASE_URL, help="GPT-Pro Cloud URL")
+    parser.add_argument("--url", default=DEFAULT_BASE_URL, help="ProfileDock URL")
     parser.add_argument("--username", default=DEFAULT_USERNAME, help="Panel username")
     parser.add_argument(
         "--password",
@@ -196,7 +196,7 @@ def main() -> int:
     if args.poll < 0.5:
         parser.error("--poll must be at least 0.5 seconds")
     if not args.password:
-        args.password = getpass.getpass("GPT-Pro Cloud password: ")
+        args.password = getpass.getpass("ProfileDock password: ")
 
     try:
         if not re.fullmatch(r"[a-z0-9-]+", args.desk):

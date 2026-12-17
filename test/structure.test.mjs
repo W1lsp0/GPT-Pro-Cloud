@@ -13,8 +13,8 @@ describe("standalone product", () => {
     assert.doesNotMatch(compose, /\.\.\/wechat/);
     assert.doesNotMatch(compose, /woc-panel|woc-wx/);
     assert.match(compose, /build: \.\/docker/);
-    assert.match(compose, /image:\s*ghcr\.io\/jingxuankang\/gpt-pro-cloud-desktop:latest/);
-    assert.match(compose, /image:\s*ghcr\.io\/jingxuankang\/gpt-pro-cloud-gateway:latest/);
+    assert.match(compose, /image:\s*ghcr\.io\/w1lsp0\/profiledock-desktop:latest/);
+    assert.match(compose, /image:\s*ghcr\.io\/w1lsp0\/profiledock-gateway:latest/);
     assert.doesNotMatch(compose, /gpt-pro-cloud-desktop:local|gpt-pro-cloud-gateway:local/);
     assert.match(compose, /\.\/data\/a:\/config/);
     assert.doesNotMatch(compose, /\.\/data\/b:\/config/);
@@ -27,17 +27,12 @@ describe("standalone product", () => {
     assert.doesNotMatch(compose, /9222|9223/);
     assert.doesNotMatch(compose, /ports:[\s\S]*debug/i);
     const up = readFileSync(resolve(root, "scripts/up.sh"), "utf8");
-    assert.match(up, /docker compose pull/);
-    assert.match(up, /docker compose up -d/);
-    const happyPath = up.split("if ! docker compose pull")[0];
-    assert.doesNotMatch(happyPath, /--build/);
     assert.match(up, /docker compose up -d --build/);
-    assert.match(up, /ghcr\.io\/jingxuankang\/gpt-pro-cloud-gateway:latest/);
-    assert.match(up, /ghcr\.io\/jingxuankang\/gpt-pro-cloud-desktop:latest/);
-    for (const name of ["README.md", "README.zh-CN.md", "Deploy.md"]) {
+    assert.match(up, /docker compose up -d/);
+    assert.doesNotMatch(up, /jingxuankang|docker compose pull/);
+    for (const name of ["README.md", "README.en.md", "Deploy.md"]) {
       const doc = readFileSync(resolve(root, name), "utf8");
-      assert.match(doc, /ghcr\.io\/jingxuankang\/gpt-pro-cloud-gateway:latest/);
-      assert.match(doc, /docker compose pull/);
+      assert.match(doc, /docker compose up -d --build/);
       assert.doesNotMatch(doc, /docker login/);
     }
   });
@@ -315,7 +310,7 @@ describe("standalone product", () => {
     assert.doesNotMatch(css, /\.cdp-master|\.cdp-points|\.cdp-lead|\.assist-note|:indeterminate/);
     assert.match(css, /\.seat-cast/);
     assert.doesNotMatch(css, /\.clip-note/);
-    const zhReadme = readFileSync(resolve(root, "README.zh-CN.md"), "utf8");
+    const zhReadme = readFileSync(resolve(root, "README.md"), "utf8");
     assert.doesNotMatch(zhReadme, /老板号/);
     assert.doesNotMatch(zhReadme, /互不可见/);
     assert.doesNotMatch(zhReadme, /顶栏格子/);
@@ -405,14 +400,14 @@ describe("standalone product", () => {
     assert.doesNotMatch(seats, /请管理员开启/);
     const gwPkg = readFileSync(resolve(root, "gateway/package.json"), "utf8");
     assert.match(gwPkg, /"ws"/);
-    const readme = readFileSync(resolve(root, "README.md"), "utf8");
+    const readme = readFileSync(resolve(root, "README.en.md"), "utf8");
     assert.match(readme, /TAB_SEATS_MAX/);
     assert.match(readme, /Browser desktop/);
     assert.match(readme, /same Chromium Profile/);
     assert.match(readme, /Session Cookie/);
     assert.match(readme, /proxy-aware/i);
     assert.doesNotMatch(readme, /second Chrome|second Docker|user-data-dir-\/config\/chromium-/i);
-    const zh = readFileSync(resolve(root, "README.zh-CN.md"), "utf8");
+    const zh = readFileSync(resolve(root, "README.md"), "utf8");
     assert.match(zh, /默认上限为 3/);
     assert.match(zh, /浏览器桌面/);
     assert.match(zh, /同一个 Chromium Profile/);

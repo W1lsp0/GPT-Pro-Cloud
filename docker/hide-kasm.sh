@@ -30,13 +30,13 @@ inject() {
     if ! grep -q 'gpc-hide.css' "$html"; then
       if grep -q '<title>KasmVNC</title>' "$html"; then
         sed -i 's|<title>KasmVNC</title>|<title>ChatGPT</title><link rel="stylesheet" href="gpc-hide.css">|' "$html"
-      elif grep -q '<title>GPT Pro</title>' "$html"; then
-        sed -i 's|<title>GPT Pro</title>|<title>ChatGPT</title><link rel="stylesheet" href="gpc-hide.css">|' "$html"
+      elif grep -q '<title>ProfileDock Browser</title>' "$html"; then
+        sed -i 's|<title>ProfileDock Browser</title>|<title>ChatGPT</title><link rel="stylesheet" href="gpc-hide.css">|' "$html"
       else
         sed -i 's|</title>|</title><link rel="stylesheet" href="gpc-hide.css">|' "$html"
       fi
     else
-      sed -i 's|<title>KasmVNC</title>|<title>ChatGPT</title>|; s|<title>GPT Pro</title>|<title>ChatGPT</title>|' "$html"
+      sed -i 's|<title>KasmVNC</title>|<title>ChatGPT</title>|; s|<title>ProfileDock Browser</title>|<title>ChatGPT</title>|' "$html"
     fi
   done
 }
