@@ -4,7 +4,9 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createUserStore } from "../lib/users.mjs";
+import { EMPTY_BROWSER_PROFILE } from "../lib/browser-profile.mjs";
 import { createPresence } from "../lib/presence.mjs";
+import { hashPassword } from "../lib/auth.mjs";
 
 describe("users + presence", () => {
   let store;
@@ -123,11 +125,12 @@ describe("users + presence", () => {
   });
 
   it("lets admin reset a password, revoke desks and disable login", () => {
-    const m = store.create({ username: "dora", password: "secret6", desks: ["a", "b"] });
-    store.update(m.id, { desks: ["b"], password: "newpass6" });
+    store.addDesk("c", "测试环境");
+    const m = store.create({ username: "dora", password: "secret6", desks: ["c"] });
+    store.update(m.id, { desks: ["c"], password: "newpass6" });
     assert.equal(store.login("dora", "secret6"), null);
     const u = store.login("dora", "newpass6");
-    assert.deepEqual(u.desks, ["b"]);
+    assert.deepEqual(u.desks, ["c"]);
     store.update(m.id, { disabled: true });
     assert.equal(store.login("dora", "newpass6"), null);
     store.update(m.id, { disabled: false });
@@ -165,6 +168,18 @@ describe("users + presence", () => {
     assert.equal(store.deskProxyOf("a"), "");
     assert.throws(() => store.setDeskProxy("a", "ftp://x"), /代理格式/);
     assert.throws(() => store.setDeskProxy("zz", "http://x:1"), /账号不存在/);
+  });
+
+  it("stores a stable per-desk browser timezone and locale", () => {
+    assert.deepEqual(store.deskBrowserProfileOf("a"), EMPTY_BROWSER_PROFILE);
+    const profile = store.setDeskBrowserProfile("a", { timezone: "America/New_York", locale: "en-us" });
+    assert.deepEqual(profile, { ...EMPTY_BROWSER_PROFILE, timezone: "America/New_York", locale: "en-US" });
+    assert.deepEqual(store.deskBrowserProfileOf("a"), profile);
+    assert.throws(() => store.setDeskBrowserProfile("a", { timezone: "Moon/Base" }), /IANA/);
+    assert.throws(() => store.setDeskBrowserProfile("a", { locale: "bad_locale" }), /BCP 47/);
+    assert.throws(() => store.setDeskBrowserProfile("zz", {}), /账号不存在/);
+    store.setDeskBrowserProfile("a", {});
+    assert.deepEqual(store.deskBrowserProfileOf("a"), EMPTY_BROWSER_PROFILE);
   });
 
   it("remembers saved proxies and applies one to every desk", () => {
@@ -237,6 +252,31 @@ describe("users + presence", () => {
     assert.throws(() => a.removeDesk("missing"), /不存在/);
   });
 
+  it("keeps every browser profile isolated", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gpc-sharing-"));
+    const file = join(dir, "users.json");
+    const a = createUserStore({ file, adminUser: "admin", adminPassword: "admin-secret", deskIds: ["a"] });
+    a.addDesk("private", "独立号", "shared");
+    assert.equal(a.deskSharingOf("a"), "isolated");
+    assert.equal(a.deskSharingOf("private"), "isolated");
+    const first = a.create({ username: "first", password: "secret6", desks: ["private"] });
+    const second = a.create({ username: "second", password: "secret6", desks: [] });
+    assert.throws(() => a.update(second.id, { desks: ["private"] }), /独立模式/);
+    a.update(second.id, { desks: [] });
+    a.update(first.id, { desks: [] });
+  });
+
+  it("treats ChatGPT as the default site of every browser profile", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gpc-browser-type-"));
+    const file = join(dir, "users.json");
+    const a = createUserStore({ file, adminUser: "admin", adminPassword: "admin-secret", deskIds: ["a"] });
+    a.addDesk("web", "普通浏览器", "shared", "browser");
+    assert.equal(a.deskTypeOf("a"), "chatgpt");
+    assert.equal(a.deskTypeOf("web"), "chatgpt");
+    const b = createUserStore({ file, adminUser: "admin", adminPassword: "admin-secret", deskIds: ["a"] });
+    assert.equal(b.deskTypeOf("web"), "chatgpt");
+  });
+
   it("clears a user from every desk", () => {
     const p = createPresence();
     const ada = { id: "1", username: "ada" };
@@ -248,5 +288,131 @@ describe("users + presence", () => {
     p.beat("a", ada, 1000);
     p.clear("a");
     assert.equal(p.list("a", 1000).length, 0);
+  });
+});
+
+describe("default desk proxy", () => {
+  const make = (extra = {}) => {
+    const dir = mkdtempSync(join(tmpdir(), "gpc-default-proxy-"));
+    const file = join(dir, "users.json");
+    return createUserStore({ file, adminUser: "admin", adminPassword: "admin-secret", deskIds: ["a", "b"], ...extra });
+  };
+
+  it("applies to a desk without a record and never overrides an explicit one", () => {
+    const s = make({ defaultProxy: "socks5://mihomo:7890" });
+    assert.equal(s.defaultDeskProxy(), "socks5://mihomo:7890");
+    assert.equal(s.deskProxyOf("a"), "socks5://mihomo:7890");
+    assert.equal(s.deskProxyOf("b"), "socks5://mihomo:7890");
+
+    s.setDeskProxy("b", "http://10.0.0.2:8080");
+    assert.equal(s.deskProxyOf("b"), "http://10.0.0.2:8080");
+    assert.equal(s.deskProxyOf("a"), "socks5://mihomo:7890");
+
+    // An explicit empty record means "this desk goes direct", even with a default set.
+    s.setDeskProxy("b", "");
+    assert.equal(s.deskProxyOf("b"), "");
+    assert.equal(s.deskProxyOf("a"), "socks5://mihomo:7890");
+  });
+
+  it("survives a reload from disk", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gpc-default-proxy-"));
+    const file = join(dir, "users.json");
+    const first = createUserStore({ file, adminUser: "admin", adminPassword: "admin-secret", deskIds: ["a", "b"], defaultProxy: "socks5://mihomo:7890" });
+    first.setDeskProxy("b", "");
+    const again = createUserStore({ file, adminUser: "admin", adminPassword: "", deskIds: ["a", "b"], defaultProxy: "socks5://mihomo:7890" });
+    assert.equal(again.deskProxyOf("b"), "");
+    assert.equal(again.deskProxyOf("a"), "socks5://mihomo:7890");
+  });
+
+  it("ignores a default that is not a valid proxy address", () => {
+    for (const bad of ["", "   ", "ftp://x", "mihomo:7890", "socks5://" + "x".repeat(300)]) {
+      const s = make({ defaultProxy: bad });
+      assert.equal(s.defaultDeskProxy(), "");
+      assert.equal(s.deskProxyOf("a"), "");
+    }
+  });
+
+  it("stays empty when no default is configured", () => {
+    const s = make();
+    assert.equal(s.defaultDeskProxy(), "");
+    assert.equal(s.deskProxyOf("a"), "");
+    s.setDeskProxy("a", "");
+    assert.equal(s.deskProxyOf("a"), "");
+  });
+});
+
+describe("built-in administrator and admin roles", () => {
+  const make = (extra = {}) => {
+    const dir = mkdtempSync(join(tmpdir(), "gpc-admin-role-"));
+    return createUserStore({ file: join(dir, "users.json"), adminUser: "admin", adminPassword: "admin-secret", deskIds: ["a", "b"], ...extra });
+  };
+
+  it("keeps the seeded administrator permanent", () => {
+    const s = make();
+    const admin = s.login("admin", "admin-secret");
+    assert.equal(admin.builtIn, true);
+    assert.throws(() => s.remove(admin.id), /内置管理员不能删除/);
+    assert.throws(() => s.update(admin.id, { role: "member" }), /内置管理员不能取消管理员/);
+    assert.equal(s.update(admin.id, { disabled: true }).disabled, false, "the built-in administrator cannot be disabled");
+    assert.ok(s.login("admin", "admin-secret"));
+    assert.equal(s.hasAdmin(), true);
+  });
+
+  it("promotes a member to administrator and demotes them again", () => {
+    const s = make();
+    const m = s.create({ username: "ada", password: "secret6", desks: ["a"] });
+    assert.equal(m.role, "member");
+    assert.equal(m.builtIn, false);
+    const up = s.update(m.id, { role: "admin" });
+    assert.equal(up.role, "admin");
+    assert.deepEqual(up.desks, ["a", "b"], "an administrator can open every desk");
+    assert.equal(up.builtIn, false);
+    const down = s.update(m.id, { role: "member" });
+    assert.equal(down.role, "member");
+    assert.throws(() => s.update(m.id, { role: "owner" }), /角色无效/);
+  });
+
+  it("creates an administrator directly and opens a new desk to them", () => {
+    const s = make();
+    const co = s.create({ username: "co", password: "secret6", role: "admin" });
+    assert.equal(co.role, "admin");
+    assert.equal(co.builtIn, false);
+    s.addDesk("c", "Extra");
+    assert.equal(s.canOpen(s.get(co.id), "c"), true);
+    s.remove(co.id);
+    assert.equal(s.list().some((u) => u.id === co.id), false);
+    assert.equal(s.hasAdmin(), true);
+  });
+
+  it("marks the first administrator of a wizard-created deployment as built-in", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gpc-admin-role-"));
+    const s = createUserStore({ file: join(dir, "users.json"), adminUser: "admin", adminPassword: "", deskIds: ["a"] });
+    const first = s.createAdmin({ username: "boss", password: "secret6" });
+    assert.equal(first.builtIn, true);
+    const second = s.create({ username: "co", password: "secret6", role: "admin" });
+    assert.equal(second.builtIn, false);
+  });
+
+  it("recognises an administrator saved before the flag existed", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gpc-admin-role-"));
+    const file = join(dir, "users.json");
+    writeFileSync(
+      file,
+      JSON.stringify({
+        users: [
+          { id: "u1", username: "admin", role: "admin", passwordHash: hashPassword("secret6"), desks: ["a"], disabled: false },
+          { id: "u2", username: "co", role: "admin", passwordHash: hashPassword("secret6"), desks: ["a"], disabled: false },
+        ],
+      }),
+    );
+    const s = createUserStore({ file, adminUser: "admin", adminPassword: "", deskIds: ["a"] });
+    assert.equal(s.get("u1").builtIn, true);
+    assert.equal(s.get("u2").builtIn, false);
+    assert.throws(() => s.remove("u1"), /内置管理员不能删除/);
+    s.remove("u2");
+    assert.equal(s.hasAdmin(), true);
+    // The flag is persisted, so a later reload sees the same built-in account.
+    const again = createUserStore({ file, adminUser: "admin", adminPassword: "", deskIds: ["a"] });
+    assert.equal(again.get("u1").builtIn, true);
   });
 });

@@ -1,5 +1,5 @@
 # GPT-Pro on Cloud —— 独立产品。
-# gateway 是唯一入口；desktop-a / desktop-b 是内置席位。额外账号在面板里添加，
+# gateway 是唯一入口；desktop-a 是内置席位。额外账号在面板里添加，
 # 由 gateway 经 docker.sock 克隆同一桌面镜像，不必再改这份 compose。
 
 x-desktop-env: &desktop-env
@@ -10,12 +10,17 @@ x-desktop-env: &desktop-env
   PASSWORD: ${VNC_PASSWORD:-gpc-internal}
   TITLE: GPT Pro
   START_URL: ${START_URL:-https://chatgpt.com}
+  BROWSER_LOCALE: ${BROWSER_LOCALE:-en-US}
   PROXY_URL: ${PROXY_URL:-}
   LIBGL_ALWAYS_SOFTWARE: "1"
 
 x-desktop: &desktop
   build: ./docker
   image: ghcr.io/jingxuankang/gpt-pro-cloud-desktop:latest
+  # Chromium 的 setuid sandbox 需要创建内部 PID/网络命名空间。
+  # 主浏览器仍以 abc 运行且无 effective capability；渲染器另有 Chromium seccomp。
+  cap_add:
+    - SYS_ADMIN
   extra_hosts:
     - "host.docker.internal:host-gateway"
   shm_size: "1gb"
@@ -38,8 +43,10 @@ services:
       - AUTH_PASSWORD=${AUTH_PASSWORD:-}
       - AUTH_USER=${AUTH_USER:-admin}
       - USERS_FILE=/data/users.json
-      - INSTANCES=${INSTANCES:-a,b}
+      - INSTANCES=${INSTANCES:-a}
       - TAB_SEATS_MAX=${TAB_SEATS_MAX:-3}
+      # 没有单独保存代理的账号默认走这个出口；留空则不设默认
+      - DEFAULT_PROXY=${DEFAULT_PROXY:-}
       - VNC_USER=abc
       - VNC_PASSWORD=${VNC_PASSWORD:-gpc-internal}
       # 面板「添加账号」通过 Engine API 克隆 desktop-a；一次配置：挂上 docker.sock
@@ -52,7 +59,6 @@ services:
       - "${BIND_ADDR:-0.0.0.0}:${HTTP_PORT:-36090}:8080"
     depends_on:
       - desktop-a
-      - desktop-b
     restart: unless-stopped
     logging:
       driver: json-file
@@ -71,12 +77,3 @@ services:
       - ./data/a:/config
     # Exclusive VNC 的文件管道会开本机调试口（回形针走用户电脑选文件）。
     # 多人分屏仍关闭。调试口不映射宿主机，cdp-fwd 只接受 gateway。
-
-  desktop-b:
-    <<: *desktop
-    container_name: gpt-pro-cloud-b
-    environment:
-      <<: *desktop-env
-      PROXY_URL_OVERRIDE: ${PROXY_URL_B:-}
-    volumes:
-      - ./data/b:/config

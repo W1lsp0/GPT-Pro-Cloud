@@ -1,5 +1,17 @@
 #!/usr/bin/env python3
-"""Forward 9223 -> 127.0.0.1:9222. Only the gateway may connect; not published to the host."""
+"""Forward 9223 -> 127.0.0.1:9222. Only the gateway may connect; not published to the host.
+
+Chromium's DevTools server answers 500 to any request whose Host header is not
+an IP address or localhost, and it keeps a keep-alive socket open even when the
+request says "Connection: close". A forwarder that rewrites only the first TCP
+segment therefore lets a later request on the same socket — or a header split
+across segments — through unrewritten (phoenix: "重新同步当前代理" failed at
+random with "Host header is specified and is not an IP address or localhost").
+
+So plain HTTP is handled one request at a time: read the complete head, rewrite
+Host, use a fresh backend connection, forward the response, close both sockets.
+WebSocket upgrades are pumped through unchanged after their head.
+"""
 import os
 import re
 import select
@@ -10,7 +22,12 @@ LISTEN = ("0.0.0.0", 9223)
 TARGET = ("127.0.0.1", 9222)
 HOST_RE = re.compile(br"(?i)host:\s*[^\r\n]+")
 CONN_RE = re.compile(br"(?i)connection:\s*[^\r\n]+")
+CONTENT_LENGTH_RE = re.compile(br"(?i)^content-length:\s*(\d+)\s*$")
 ALLOWED_NAMES = ("gateway", "gpt-pro-cloud-gateway")
+
+MAX_HEAD = 65536
+HEAD_TIMEOUT = 15
+BODY_TIMEOUT = 30
 
 
 def peer_ip(addr):
@@ -47,14 +64,12 @@ def rewrite_host(data: bytes) -> bytes:
 
 def force_connection_close(data: bytes) -> bytes:
     """Stop HTTP keep-alive. Leftover ESTAB sockets to :9222 make /json/version 500."""
-    if not (data.startswith(b"GET ") or data.startswith(b"PUT ") or data.startswith(b"POST ") or data.startswith(b"HEAD ")):
+    if not (data.startswith(b"GET ") or data.startswith(b"PUT ") or data.startswith(b"POST ") or data.startswith(b"HEAD ") or data.startswith(b"HTTP/")):
         return data
     if CONN_RE.search(data):
         return CONN_RE.sub(b"Connection: close", data, count=1)
     if b"\r\n\r\n" in data:
         return data.replace(b"\r\n\r\n", b"\r\nConnection: close\r\n\r\n", 1)
-    if b"\n\n" in data:
-        return data.replace(b"\n\n", b"\nConnection: close\n\n", 1)
     return data
 
 
@@ -93,31 +108,147 @@ def pump(a, b, idle=None):
         close_pair(a, b)
 
 
-def handle(client):
+def read_head(sock, timeout=HEAD_TIMEOUT):
+    """Read one complete HTTP head.
+
+    Returns (head, bytes after the head) or (None, b"") when the peer closed
+    first, the head is too large, or the read timed out.
+    """
+    sock.settimeout(timeout)
+    buf = b""
+    while b"\r\n\r\n" not in buf:
+        if len(buf) > MAX_HEAD:
+            return None, b""
+        try:
+            chunk = sock.recv(65536)
+        except OSError:
+            return None, b""
+        if not chunk:
+            return None, b""
+        buf += chunk
+    head, _, rest = buf.partition(b"\r\n\r\n")
+    return head + b"\r\n\r\n", rest
+
+
+def content_length(head: bytes) -> int:
+    """Declared body size, or 0 when there is none or the body is chunked."""
+    if b"transfer-encoding:" in head.lower():
+        return 0
+    for line in head.split(b"\r\n")[1:]:
+        match = CONTENT_LENGTH_RE.match(line)
+        if match:
+            try:
+                return max(0, int(match.group(1)))
+            except ValueError:
+                return 0
+    return 0
+
+
+def status_has_no_body(status_line: bytes) -> bool:
+    parts = status_line.split()
+    if len(parts) < 2 or not parts[1].isdigit():
+        return False
+    code = int(parts[1])
+    return 100 <= code < 200 or code in (204, 304)
+
+
+def copy_exact(src, dst, already: bytes, length: int, timeout=BODY_TIMEOUT) -> bool:
+    """Send exactly `length` bytes from src to dst; `already` is the first part."""
     try:
-        remote = socket.create_connection(TARGET, timeout=5)
+        sent = already[:length]
+        if sent:
+            dst.sendall(sent)
+        remaining = length - len(sent)
+        src.settimeout(timeout)
+        while remaining > 0:
+            chunk = src.recv(min(65536, remaining))
+            if not chunk:
+                return False
+            dst.sendall(chunk)
+            remaining -= len(chunk)
     except OSError:
+        return False
+    return True
+
+
+def forward_response(remote, client, head_only=False) -> bool:
+    head, rest = read_head(remote)
+    if head is None:
+        return False
+    head = force_connection_close(head)
+    status = head.split(b"\r\n", 1)[0]
+    length = content_length(head)
+    try:
+        client.sendall(head)
+    except OSError:
+        return False
+    if head_only or status_has_no_body(status):
+        return True
+    if length:
+        return copy_exact(remote, client, rest, length)
+    # No Content-Length: the backend closes after the body because we asked it to.
+    try:
+        if rest:
+            client.sendall(rest)
+        remote.settimeout(BODY_TIMEOUT)
+        while True:
+            chunk = remote.recv(65536)
+            if not chunk:
+                return True
+            client.sendall(chunk)
+    except OSError:
+        return False
+
+
+def connect_backend():
+    try:
+        return socket.create_connection(TARGET, timeout=5)
+    except OSError:
+        return None
+
+
+def handle(client):
+    head, rest = read_head(client)
+    if head is None:
+        # Nothing usable arrived: never leave an ESTAB socket to :9222 (phoenix leak).
+        close_pair(client)
+        return
+    head = rewrite_host(head)
+    if is_ws_upgrade(head):
+        remote = connect_backend()
+        if remote is None:
+            close_pair(client)
+            return
+        try:
+            remote.sendall(head + rest)
+        except OSError:
+            close_pair(client, remote)
+            return
+        # The per-request timeouts must not apply to a long-lived DevTools socket.
+        client.settimeout(None)
+        remote.settimeout(None)
+        pump(client, remote, idle=None)
+        return
+
+    method = head.split(b" ", 1)[0].upper()
+    head = force_connection_close(head)
+    remote = connect_backend()
+    if remote is None:
         close_pair(client)
         return
     try:
-        first = client.recv(65536)
+        remote.sendall(head)
+        if b"transfer-encoding:" in head.lower():
+            # DevTools never sends a chunked request body; pass it through untouched.
+            pump(client, remote, idle=15)
+            return
+        if not copy_exact(client, remote, rest, content_length(head)):
+            return
+        forward_response(remote, client, head_only=method == b"HEAD")
     except OSError:
+        pass
+    finally:
         close_pair(client, remote)
-        return
-    if not first:
-        # Empty client → do not leave an unused ESTAB to :9222 (phoenix leak).
-        close_pair(client, remote)
-        return
-    first = rewrite_host(first)
-    ws = is_ws_upgrade(first)
-    if not ws:
-        first = force_connection_close(first)
-    try:
-        remote.sendall(first)
-    except OSError:
-        close_pair(client, remote)
-        return
-    pump(client, remote, idle=None if ws else 15)
 
 
 def main():

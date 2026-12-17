@@ -116,6 +116,7 @@ describe("presence + kick API", { concurrency: 1 }, () => {
     assert.equal(memberView.status, 200);
     assert.ok(memberView.data.presence.a);
     assert.equal(memberView.data.presence.b, undefined);
+
   });
 
   it("rejects kick from a member and keeps the account after admin kick", async () => {
@@ -144,6 +145,49 @@ describe("presence + kick API", { concurrency: 1 }, () => {
 
     const missing = await req(base, "/api/admin/users/not-a-user/kick", { method: "POST", cookie: adminCookie });
     assert.equal(missing.status, 404);
+  });
+
+  it("restricts proxy-IP auto location and requires a fixed proxy", async () => {
+    const member = await req(base, "/api/login", { method: "POST", body: { username: "ada", password: "secret6" } });
+    assert.equal(member.status, 200);
+    const probeDenied = await req(base, "/api/admin/browser-probe", { method: "POST", cookie: member.cookie });
+    assert.equal(probeDenied.status, 403);
+    const sessionDenied = await req(base, "/api/admin/desks/a/session", {
+      method: "POST",
+      cookie: member.cookie,
+      body: { session: "not-allowed" },
+    });
+    assert.equal(sessionDenied.status, 403);
+    const sessionEmpty = await req(base, "/api/admin/desks/a/session", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { session: "" },
+    });
+    assert.equal(sessionEmpty.status, 400);
+    assert.match(sessionEmpty.data.error, /Session Cookie/);
+    const denied = await req(base, "/api/admin/desks/a/auto-location", { method: "POST", cookie: member.cookie });
+    assert.equal(denied.status, 403);
+    const missing = await req(base, "/api/admin/desks/a/auto-location", { method: "POST", cookie: adminCookie });
+    assert.equal(missing.status, 400);
+    assert.match(missing.data.error, /固定代理/);
+
+    const transition = await req(base, "/api/admin/desks/b", {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: { proxy: "socks5://127.0.0.1:1080" },
+    });
+    assert.equal(transition.status, 502);
+    assert.match(transition.data.error, /旧环境记录已清除/);
+    const manual = await req(base, "/api/admin/desks/b", {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: { browserProfile: { timezone: "UTC", locale: "en-US" } },
+    });
+    assert.equal(manual.status, 400);
+    assert.match(manual.data.error, /自动同步/);
+    const blocked = await req(base, "/api/desks/b/open", { method: "POST", cookie: adminCookie });
+    assert.equal(blocked.status, 409);
+    assert.equal(blocked.data.code, "ENVIRONMENT_PENDING");
   });
 
   it("refuses to delete a compose seed desk and a missing extra desk", async () => {
@@ -179,10 +223,10 @@ describe("presence + kick API", { concurrency: 1 }, () => {
     assert.equal(created.status, 200);
     const cyd = await req(base, "/api/login", { method: "POST", body: { username: "cyd", password: "secret6" } });
     assert.equal(cyd.status, 200);
+    // The full browser is taken: another member cannot open the desktop.
     const second = await req(base, "/api/desks/a/open", { method: "POST", cookie: cyd.cookie });
     assert.equal(second.status, 409);
-    assert.equal(second.data.error, "该账号正在使用中");
-    assert.equal(second.data.code, "CDP_OFF");
+    assert.equal(second.data.code, "DESKTOP_BUSY");
 
     const share = await req(base, "/api/desks/a/share", { method: "POST", cookie: ada.cookie });
     assert.equal(share.status, 403);
@@ -215,6 +259,103 @@ describe("presence + kick API", { concurrency: 1 }, () => {
     });
     assert.ok(pdf.status === 409 || pdf.status === 502);
     assert.doesNotMatch(pdf.data.error || "", /开启多人分屏|有人在使用/);
+
+    const emptyAutomation = await req(base, "/api/desks/a/automation", {
+      method: "POST",
+      cookie: ada.cookie,
+      body: { prompt: "" },
+    });
+    assert.equal(emptyAutomation.status, 400);
+    assert.equal(emptyAutomation.data.code, "EMPTY_PROMPT");
+    const badConversation = await req(base, "/api/desks/a/automation", {
+      method: "POST",
+      cookie: ada.cookie,
+      body: { prompt: "test", conversationUrl: "https://example.com/c/not-chatgpt" },
+    });
+    assert.equal(badConversation.status, 400);
+    assert.equal(badConversation.data.code, "INVALID_CONVERSATION_URL");
+    const badWorkspace = await req(base, "/api/desks/a/automation", {
+      method: "POST", cookie: ada.cookie, body: { prompt: "test", workspaceId: "../invalid" },
+    });
+    assert.equal(badWorkspace.status, 400);
+    assert.equal(badWorkspace.data.code, "INVALID_WORKSPACE_ID");
+    const windows = await req(base, "/api/desks/a/workspaces", { cookie: ada.cookie });
+    assert.equal(windows.status, 200);
+    assert.deepEqual(windows.data.workspaces, []);
+    const forbiddenWindows = await req(base, "/api/desks/b/workspaces", { cookie: ada.cookie });
+    assert.equal(forbiddenWindows.status, 403);
+    const noLoginWindows = await req(base, "/api/desks/a/workspaces");
+    assert.equal(noLoginWindows.status, 401);
+    const missingWindow = await req(base, "/api/desks/a/conversation?seat=missing-seat", { cookie: ada.cookie });
+    assert.equal(missingWindow.status, 404);
+    const missingAutomation = await req(base, "/api/desks/a/automation/00000000-0000-4000-8000-000000000000", {
+      cookie: ada.cookie,
+    });
+    assert.equal(missingAutomation.status, 404);
+  });
+
+  it("keeps the built-in administrator permanent and lets admins change other users' roles", async () => {
+    const all = await req(base, "/api/admin/users", { cookie: adminCookie });
+    assert.equal(all.status, 200);
+    const admin = all.data.users.find((u) => u.username === "admin");
+    const ada = all.data.users.find((u) => u.username === "ada");
+    assert.equal(admin.builtIn, true);
+    assert.equal(ada.builtIn, false);
+    assert.equal(ada.role, "member");
+
+    // An earlier test kicked ada; log in again so the cookie is valid.
+    const adaLogin = await req(base, "/api/login", { method: "POST", body: { username: "ada", password: "secret6" } });
+    assert.equal(adaLogin.status, 200);
+    const adaCookie = adaLogin.cookie;
+
+    // The built-in administrator cannot be removed, demoted or disabled.
+    const removed = await req(base, `/api/admin/users/${admin.id}`, { method: "DELETE", cookie: adminCookie });
+    assert.equal(removed.status, 400);
+    assert.match(removed.data.error, /内置管理员不能删除/);
+    const demoted = await req(base, `/api/admin/users/${admin.id}`, { method: "PATCH", cookie: adminCookie, body: { role: "member" } });
+    assert.equal(demoted.status, 400);
+    assert.match(demoted.data.error, /内置管理员不能取消管理员/);
+    const disabled = await req(base, `/api/admin/users/${admin.id}`, { method: "PATCH", cookie: adminCookie, body: { disabled: true } });
+    assert.equal(disabled.status, 200);
+    assert.equal(disabled.data.user.disabled, false);
+    const stillAdmin = await req(base, "/api/admin/users", { cookie: adminCookie });
+    assert.equal(stillAdmin.status, 200);
+    assert.equal(stillAdmin.data.users.find((u) => u.id === admin.id).role, "admin");
+
+    // A member cannot change anyone's role.
+    const byMember = await req(base, `/api/admin/users/${ada.id}`, { method: "PATCH", cookie: adaCookie, body: { role: "admin" } });
+    assert.equal(byMember.status, 403);
+
+    // Promote, use the admin API, then demote again.
+    const promoted = await req(base, `/api/admin/users/${ada.id}`, { method: "PATCH", cookie: adminCookie, body: { role: "admin" } });
+    assert.equal(promoted.status, 200);
+    assert.equal(promoted.data.user.role, "admin");
+    assert.deepEqual(promoted.data.user.desks, ["a", "b"]);
+    const asAdmin = await req(base, "/api/admin/users", { cookie: adaCookie });
+    assert.equal(asAdmin.status, 200);
+    const demote = await req(base, `/api/admin/users/${ada.id}`, { method: "PATCH", cookie: adminCookie, body: { role: "member" } });
+    assert.equal(demote.status, 200);
+    assert.equal(demote.data.user.role, "member");
+    const asMember = await req(base, "/api/admin/users", { cookie: adaCookie });
+    assert.equal(asMember.status, 403);
+
+    const badRole = await req(base, `/api/admin/users/${ada.id}`, { method: "PATCH", cookie: adminCookie, body: { role: "owner" } });
+    assert.equal(badRole.status, 400);
+    assert.match(badRole.data.error, /角色无效/);
+
+    // A new user can be created as an administrator.
+    const created = await req(base, "/api/admin/users", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { username: "eve", password: "secret6", role: "admin", desks: ["a"] },
+    });
+    assert.equal(created.status, 200);
+    assert.equal(created.data.user.role, "admin");
+    assert.equal(created.data.user.builtIn, false);
+    const eveLogin = await req(base, "/api/login", { method: "POST", body: { username: "eve", password: "secret6" } });
+    assert.equal(eveLogin.status, 200);
+    const eveAdmin = await req(base, "/api/admin/users", { cookie: eveLogin.cookie });
+    assert.equal(eveAdmin.status, 200);
   });
 });
 
@@ -286,8 +427,7 @@ describe("CDP lock ignores stored deskCdp=true", { concurrency: 1 }, () => {
     assert.equal(ada.status, 200);
     const second = await req(base, "/api/desks/a/open", { method: "POST", cookie: ada.cookie });
     assert.equal(second.status, 409);
-    assert.equal(second.data.error, "该账号正在使用中");
-    assert.equal(second.data.code, "CDP_OFF");
+    assert.equal(second.data.code, "DESKTOP_BUSY");
 
     const saved = await req(base, "/api/admin/desks/a", { method: "PATCH", cookie: adminCookie, body: { cdp: true } });
     assert.equal(saved.status, 400);

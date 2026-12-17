@@ -17,8 +17,13 @@ OUT=/config/.gpc-proxy
 } > "$OUT"
 chown "${PUID:-1000}:${PGID:-1000}" "$OUT" 2>/dev/null || true
 
+# A desk always uses one complete Chromium Profile. Keep accepting the old
+# environment variable for image compatibility, but never create a second
+# Profile marker from it.
+rm -f /config/.gpc-browser-kind
+
 if [ -n "$RAW" ]; then
-    echo "[gpc-proxy] Chromium 出口 = ${RAW}"
+    echo "[gpc-proxy] Chromium 出口代理已配置"
 else
     echo "[gpc-proxy] 未设置代理，走宿主默认出口"
 fi

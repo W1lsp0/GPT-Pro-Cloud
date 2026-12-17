@@ -1,0 +1,25 @@
+#!/usr/bin/with-contenv bash
+
+# LinuxServer's Xvnc service leaves its lock/socket behind when Xvnc is killed.
+# Remove only an orphaned lock before handing control back to the stock runner.
+display="${DISPLAY:-:1}"
+display_number="${display#:}"
+lock="/tmp/.X${display_number}-lock"
+socket="/tmp/.X11-unix/X${display_number}"
+
+if [ -f "$lock" ]; then
+    owner="$(tr -cd '0-9' < "$lock" 2>/dev/null || true)"
+    valid=0
+    if [ -n "$owner" ] && [ -r "/proc/$owner/cmdline" ]; then
+        cmdline="$(tr '\0' ' ' < "/proc/$owner/cmdline" 2>/dev/null || true)"
+        case "$cmdline" in
+            *"/usr/local/bin/Xvnc ${display}"*) valid=1 ;;
+        esac
+    fi
+    if [ "$valid" -eq 0 ]; then
+        rm -f "$lock"
+        [ -S "$socket" ] && rm -f "$socket"
+    fi
+fi
+
+exec /usr/local/bin/gpc-kasmvnc-run

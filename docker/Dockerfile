@@ -24,11 +24,14 @@ RUN set -eux; \
       > /etc/apt/preferences.d/gpc-chromium-pin; \
     apt-get -o Acquire::Languages=none -o Acquire::Retries=3 update; \
     apt-get install -y --no-install-recommends \
-        curl ca-certificates locales \
+        curl ca-certificates locales tzdata \
         fonts-noto-cjk fonts-noto-color-emoji fonts-wqy-microhei \
+        fcitx5 fcitx5-chinese-addons fcitx5-frontend-gtk3 \
         chromium="${CHROMIUM_VERSION}" \
+        chromium-sandbox="${CHROMIUM_VERSION}" \
         xdotool xclip xsettingsd; \
     chromium --version; \
+    test -u /usr/lib/chromium/chrome-sandbox; \
     rm -f /etc/apt/sources.list.d/gpc-chromium-pin.list /etc/apt/preferences.d/gpc-chromium-pin; \
     mv /gpc-apt-bak/sources.list /etc/apt/sources.list; \
     mv /gpc-apt-bak/docker.list /gpc-apt-bak/nodesource.list /etc/apt/sources.list.d/ 2>/dev/null || true; \
@@ -40,6 +43,9 @@ RUN set -eux; \
 
 ENV LANG=zh_CN.UTF-8 \
     LC_ALL=zh_CN.UTF-8 \
+    GTK_IM_MODULE=fcitx \
+    QT_IM_MODULE=fcitx \
+    XMODIFIERS=@im=fcitx \
     LIBGL_ALWAYS_SOFTWARE=1
 
 COPY identity.sh /custom-cont-init.d/00-identity
@@ -49,12 +55,16 @@ COPY hide-kasm.sh /custom-cont-init.d/03-hide-kasm
 COPY clipd.py /usr/local/bin/gpc-clipd
 COPY cdp-fwd.py /usr/local/bin/gpc-cdp-fwd
 COPY autostart /defaults/autostart
+RUN cp /etc/s6-overlay/s6-rc.d/svc-kasmvnc/run /usr/local/bin/gpc-kasmvnc-run
+COPY kasmvnc-run /etc/s6-overlay/s6-rc.d/svc-kasmvnc/run
 RUN chmod 755 /custom-cont-init.d/00-identity \
               /custom-cont-init.d/01-autostart \
               /custom-cont-init.d/02-proxy \
               /custom-cont-init.d/03-hide-kasm \
               /usr/local/bin/gpc-clipd \
               /usr/local/bin/gpc-cdp-fwd \
+              /usr/local/bin/gpc-kasmvnc-run \
+              /etc/s6-overlay/s6-rc.d/svc-kasmvnc/run \
               /defaults/autostart
 
 EXPOSE 3000 3001

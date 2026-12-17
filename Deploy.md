@@ -5,14 +5,18 @@
 | 容器 | 说明 |
 |---|---|
 | `gpt-pro-cloud-gateway` | 唯一入口 `:36090`，登录、账号选择、团队管理、桌面反代 |
-| `gpt-pro-cloud-a` / `b` | 内置 ChatGPT 席位，各一只独立 Chromium。调试口默认关闭；面板「多人分屏」才会开 CDP。`9222/9223` 不映射宿主机，cdp-fwd 只接受 gateway。开启后同一账号上每个人都走独立分屏标签（含第一人，`TAB_SEATS_MAX`，默认 3），不是第二只浏览器、也不是第二台容器 |
+| `gpt-pro-cloud-a` / `b` | 内置 ChatGPT 席位，各一只独立 Chromium。回环 DevTools 端点用于文件上传管道；`9222/9223` 不映射宿主机，cdp-fwd 只接受 gateway。多人分屏仍默认关闭；开启后同一账号上每个人都走独立分屏标签（含第一人，`TAB_SEATS_MAX`，默认 3），不是第二只浏览器、也不是第二台容器 |
 | `gpt-pro-cloud-<id>` | 面板里添加的额外席位，由 gateway 克隆 `desktop-a`；不写进 compose |
 
 持久化数据都在仓库目录下：`./data/<id>`（Chromium profile 与 ChatGPT 登录态）、`./data-panel/`（成员 `users.json`、会话 `sessions.json`、设置，以及 `extraDeskIds`）。两者都被 gitignore。
 
-## 添加账号
+## 添加账户与 Cookie
 
-管理员在首页添加 ChatGPT 账号。gateway 需要访问 Docker Engine：compose 已挂载 `/var/run/docker.sock`。拉代码后执行一次 `docker compose up -d` 让挂载生效，之后不必 SSH 改 compose 或 `INSTANCES`。
+管理员在首页选择「新增浏览器环境」。每个环境都有自己的 Chromium 容器和 `./data/<id>` Profile，默认打开 ChatGPT，但完整浏览器可以自由访问任意网址。创建时可以粘贴这个环境自己的 Session Cookie，或选择 Cookie JSON / 文本文件；Cookie 只写入对应 Profile，不写入 `users.json`，也不会在日志中打印。
+
+每个环境的 Profile 天然独立，并绑定一位成员。打开环境后，工作区可以在同一个 Profile 中创建多个窗口，继续使用该环境的固定代理和指纹。它不会访问其他环境的 Cookie。每个环境最多使用 `TAB_SEATS_MAX` 个工作台窗口（默认 3）。
+
+gateway 需要访问 Docker Engine：compose 已挂载 `/var/run/docker.sock`。拉代码后执行一次 `docker compose up -d` 让挂载生效，之后不必 SSH 改 compose 或 `INSTANCES`。
 
 额外容器不在 compose 服务列表里，但会加入同一个 compose 网络（别名 `desktop-<id>`），`restart: unless-stopped`。网关启动时会按 `users.json` 里的 `extraDeskIds` 把它们拉起来并接到当前网络。
 
@@ -43,6 +47,10 @@ docker compose pull && docker compose up -d
 镜像名：`ghcr.io/jingxuankang/gpt-pro-cloud-gateway:latest`、`ghcr.io/jingxuankang/gpt-pro-cloud-desktop:latest`。pull 失败就本地 `docker compose up -d --build`，或等 `main` 上的发布工作流推完镜像。
 
 打开 `http://127.0.0.1:36090`（或内网地址）完成管理员。每个桌面里的 ChatGPT 登录仍要你自己做一次，没有自动化。公网必须先有管理员再开隧道，见下方。
+
+桌面 Compose 服务带 `SYS_ADMIN`，供 Chromium setuid sandbox 创建内部命名空间；不要删除它，否则 Chromium 会在 Docker 默认 seccomp 下启动失败。Chromium 主进程仍以 `abc` 运行，启动参数没有 `--no-sandbox`。更新到这一版必须执行 `docker compose up -d` 重建内置桌面；gateway 随后会按新模板重建镜像或 capability 已过期的额外账号容器，但保留原 `/config` 目录与登录态。
+
+在设置页保存或更换固定代理会自动触发环境同步，不需要再手动填写时区或语言。系统先清除旧代理派生值并隔离主 ChatGPT Profile，再由临时 Chromium Profile 通过新代理访问 FreeIPAPI，根据出口 IP 写入 IANA 时区、BCP 47 语言和粗粒度经纬度。同步成功才恢复 ChatGPT，临时 Profile 随即删除；同步失败的账号保持暂停，可在「设置 → 浏览器环境」点「重新同步当前代理」重试。该过程会把代理出口 IP 发送给 FreeIPAPI。
 
 ## 公网：Cloudflare Tunnel
 

@@ -7,6 +7,8 @@ import {
   createSeatRegistry,
   decideOpenMode,
   DEFAULT_TAB_SEAT_CAP,
+  DESKTOP_SEAT_ID,
+  heldByDesktopView,
   multiUserOffError,
   parseTabSeatCap,
   publicSeat,
@@ -14,8 +16,10 @@ import {
 } from "../lib/seats.mjs";
 import {
   cookiesIndicateChatGPTSession,
+  createConversationTab,
   createDeskBrowserPool,
   createParkedChatGPTTab,
+  createWorkspaceWindow,
   deskHasChatGPTSession,
   deskJsonNewUrl,
   PARKED_WINDOW_X,
@@ -150,6 +154,32 @@ describe("seat assignment", () => {
     assert.equal(reg.tabCount("a"), 1);
   });
 
+  it("gives one member independent seats for different workspace windows", () => {
+    const reg = createSeatRegistry({ cap: 3 });
+    const first = reg.claim("a", user("1", "ada"), { mode: "tab", targetId: "t-one", workspaceId: "workspace-one" });
+    const secondDecision = reg.decide("a", user("1", "ada"), { workspace: true, workspaceId: "workspace-two" });
+    assert.equal(secondDecision.attach, false);
+    assert.equal(secondDecision.mode, "tab");
+    const second = reg.claim("a", user("1", "ada"), { mode: "tab", targetId: "t-two", workspaceId: "workspace-two" });
+    assert.notEqual(second.id, first.id);
+    assert.equal(reg.tabCount("a"), 2);
+    assert.equal(reg.ofWorkspace("a", "1", "workspace-one").targetId, "t-one");
+    assert.equal(reg.ofWorkspace("a", "1", "workspace-two").targetId, "t-two");
+    const attached = reg.decide("a", user("1", "ada"), { workspace: true, workspaceId: "workspace-one" });
+    assert.equal(attached.attach, true);
+    assert.equal(attached.seat.id, first.id);
+  });
+
+  it("keeps another workspace alive when one of the same member's seats is released", () => {
+    const reg = createSeatRegistry({ cap: 3 });
+    const first = reg.claim("a", user("1", "ada"), { mode: "tab", targetId: "t-one", workspaceId: "workspace-one" });
+    const second = reg.claim("a", user("1", "ada"), { mode: "tab", targetId: "t-two", workspaceId: "workspace-two" });
+    reg.release(first.id);
+    assert.equal(reg.get(first.id), undefined);
+    assert.equal(reg.get(second.id)?.targetId, "t-two");
+    assert.equal(reg.tabCount("a"), 1);
+  });
+
   it("stores the member project URL on the seat for the jail", () => {
     const reg = createSeatRegistry({ cap: 3 });
     const home = "https://chatgpt.com/g/g-p-aaa111-ada/project";
@@ -281,9 +311,53 @@ describe("disconnect one tab", () => {
     assert.ok(reg.get(bob.id));
     assert.equal(reg.tabCount("a"), 1);
   });
+
+  it("reclaims an abandoned exclusive VNC seat after its heartbeat expires", () => {
+    const reg = createSeatRegistry({ cap: 3, idleMs: 1000 });
+    const vnc = reg.claim("a", user("1", "ada"), { mode: "vnc", now: 0 });
+    reg.claim("a", user("2", "bob"), { mode: "tab", targetId: "t-bob", now: 5000 });
+    const idle = reg.idleSeats(5000);
+    assert.deepEqual(idle.map((seat) => seat.id), [vnc.id]);
+    reg.release(vnc.id);
+    assert.equal(reg.ofUser("a", "1"), undefined);
+    assert.equal(reg.ofUser("a", "2").username, "bob");
+  });
 });
 
 describe("occupancy cap", () => {
+  for (const owners of [["1", "1", "1"], ["1", "1", "2"], ["1", "2", "3"]]) {
+    it(`shares three page slots across users: ${owners.join("+")}`, () => {
+      const reg = createSeatRegistry({ cap: 3 });
+      const opened = owners.map((id, index) => {
+        const member = user(id, `user-${id}`);
+        const workspaceId = `workspace-${index}`;
+        const decision = reg.decide("a", member, { workspace: true, workspaceId });
+        assert.equal(decision.mode, "tab");
+        return reg.claim("a", member, { mode: "tab", workspaceId, targetId: `target-${index}` });
+      });
+      assert.equal(reg.tabCount("a"), 3);
+      for (const id of ["1", "2", "4"]) {
+        assert.throws(() => reg.decide("a", user(id, id), { workspace: true, workspaceId: "workspace-four" }),
+          (error) => error.code === "SEAT_CAP");
+        assert.throws(() => reg.claim("a", user(id, id), { mode: "tab", workspaceId: "workspace-four" }),
+          (error) => error.code === "SEAT_CAP");
+      }
+      assert.equal(reg.decide("a", user(owners[0], "first"), { workspace: true, workspaceId: "workspace-0" }).seat.id, opened[0].id);
+      reg.release(opened[0].id);
+      const newUser = user("4", "fourth");
+      assert.equal(reg.decide("a", newUser, { workspace: true, workspaceId: "workspace-four" }).mode, "tab");
+      reg.claim("a", newUser, { mode: "tab", workspaceId: "workspace-four" });
+      assert.equal(reg.tabCount("a"), 3);
+    });
+  }
+
+  it("keeps legacy full-desktop viewers exclusive while page windows allow multiple users", () => {
+    const reg = createSeatRegistry();
+    reg.claim("a", user("1", "ada"), { mode: "vnc" });
+    assert.throws(() => reg.decide("a", user("2", "bob"), { workspace: true, workspaceId: "workspace-bob" }),
+      (error) => error.code === "CDP_OFF");
+  });
+
   it("defaults to 3 concurrent tab seats and parses TAB_SEATS_MAX", () => {
     assert.equal(DEFAULT_TAB_SEAT_CAP, 3);
     assert.equal(parseTabSeatCap("4"), 4);
@@ -489,6 +563,68 @@ describe("session cookies and input mapping", () => {
     releaseReservedTarget("a", "t-bg");
   });
 
+  it("creates a visible conversation tab in the owner window without moving it", async () => {
+    const calls = [];
+    const fetchImpl = async (url) => {
+      assert.match(String(url), /json\/version/);
+      return { ok: true, json: async () => ({ webSocketDebuggerUrl: "ws://127.0.0.1:9222/devtools/browser/x" }) };
+    };
+    const connect = () => ({
+      ready: Promise.resolve(),
+      ws: { readyState: 1, addEventListener() {} },
+      async send(method, params) {
+        calls.push({ method, params });
+        if (method === "Target.createTarget") return { targetId: "t-automation" };
+        throw new Error(method);
+      },
+      close() {},
+    });
+    const created = await createConversationTab("a", "https://chatgpt.com/c/12345678", {
+      fetchImpl,
+      connect,
+      pool: createDeskBrowserPool(),
+    });
+    assert.equal(created.targetId, "t-automation");
+    assert.deepEqual(calls[0], {
+      method: "Target.createTarget",
+      params: { url: "https://chatgpt.com/c/12345678", newWindow: false, background: true },
+    });
+    assert.equal(calls.some((call) => call.method === "Browser.setWindowBounds"), false);
+    releaseReservedTarget("a", "t-automation");
+  });
+
+  it("creates a rendered window for each web workspace and parks it off-screen", async () => {
+    const calls = [];
+    const fetchImpl = async () => ({
+      ok: true,
+      json: async () => ({ webSocketDebuggerUrl: "ws://127.0.0.1:9222/devtools/browser/x" }),
+    });
+    const connect = () => ({
+      ready: Promise.resolve(),
+      ws: { readyState: 1, addEventListener() {} },
+      async send(method, params) {
+        calls.push({ method, params });
+        if (method === "Target.createTarget") return { targetId: "t-window" };
+        if (method === "Browser.getWindowForTarget") return { windowId: 7 };
+        if (method === "Browser.setWindowBounds") return {};
+        throw new Error(method);
+      },
+      close() {},
+    });
+    const created = await createWorkspaceWindow("a", "https://chatgpt.com", {
+      fetchImpl,
+      connect,
+      pool: createDeskBrowserPool(),
+    });
+    assert.equal(created.targetId, "t-window");
+    assert.deepEqual(calls[0], {
+      method: "Target.createTarget",
+      params: { url: "https://chatgpt.com", newWindow: true, background: false },
+    });
+    assert.equal(calls.some((call) => call.method === "Browser.setWindowBounds" && call.params?.bounds?.left === PARKED_WINDOW_X), true);
+    releaseReservedTarget("a", "t-window");
+  });
+
   it("adopts an existing unclaimed ChatGPT target instead of opening a window", async () => {
     let creates = 0;
     const fetchImpl = async (url) => {
@@ -682,5 +818,48 @@ describe("tab-seat paste plumbing", () => {
       params: { expression: imagePasteExpression({ mime: "image/png", base64: "AA==" }) },
     });
     assert.equal(focusOut.error, TAB_PASTE_NEED_FOCUS);
+  });
+});
+
+describe("whole-desktop view", () => {
+  const ada = { id: "1", username: "ada" };
+  const bob = { id: "2", username: "bob" };
+
+  it("keeps a member's page windows alive while they are in the full browser", () => {
+    const reg = createSeatRegistry({ cap: 3 });
+    const page = reg.claim("a", ada, { mode: "tab", targetId: "t-ada", workspaceId: "ws-1" });
+    assert.equal(heldByDesktopView(page, reg.list("a")), false, "no desktop view yet");
+
+    const desk = reg.claim("a", ada, { mode: "vnc", workspaceId: DESKTOP_SEAT_ID });
+    assert.equal(heldByDesktopView(page, reg.list("a")), true, "their own desktop view holds it");
+    assert.equal(heldByDesktopView(desk, reg.list("a")), false, "the desktop seat is not a page window");
+
+    // Somebody else's full browser must not hold ada's window.
+    reg.release(desk.id);
+    reg.claim("a", bob, { mode: "vnc", workspaceId: DESKTOP_SEAT_ID });
+    assert.equal(heldByDesktopView(page, reg.list("a")), false);
+
+    // A desktop view never holds another member's window.
+    const bobPage = reg.claim("a", bob, { mode: "tab", targetId: "t-bob", workspaceId: "ws-2" });
+    assert.equal(heldByDesktopView(bobPage, reg.list("a")), true);
+    assert.equal(heldByDesktopView(page, reg.list("a")), false);
+  });
+
+  it("hides the desktop seat's workspace id from clients", () => {
+    const reg = createSeatRegistry();
+    const desk = reg.claim("a", ada, { mode: "vnc", workspaceId: DESKTOP_SEAT_ID });
+    assert.equal(publicSeat(desk).workspaceId, null);
+    assert.equal(publicSeat(desk).mode, "vnc");
+    const page = reg.claim("a", ada, { mode: "tab", targetId: "t-ada", workspaceId: "ws-1" });
+    assert.equal(publicSeat(page).workspaceId, "ws-1");
+  });
+
+  it("keeps the desktop seat separate from page seats", () => {
+    const reg = createSeatRegistry({ cap: 1 });
+    reg.claim("a", ada, { mode: "tab", targetId: "t-ada", workspaceId: "ws-1" });
+    // The full browser is not a page and never takes the page cap.
+    assert.equal(reg.claim("a", ada, { mode: "vnc", workspaceId: DESKTOP_SEAT_ID }).mode, "vnc");
+    assert.equal(reg.tabCount("a"), 1);
+    assert.throws(() => reg.claim("a", ada, { mode: "tab", targetId: "t-2", workspaceId: "ws-2" }), /名额已用完/);
   });
 });

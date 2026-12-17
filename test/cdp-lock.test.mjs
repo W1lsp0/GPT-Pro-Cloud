@@ -153,6 +153,7 @@ describe("CDP lock — settings UI", () => {
     assert.doesNotMatch(settingsBlock, /暂未开放/);
     assert.match(settingsBlock, /<b>复制粘贴<\/b>/);
     assert.match(settingsBlock, /<b>出口代理<\/b>/);
+    assert.match(settingsBlock, /<b>浏览器环境<\/b>/);
     assert.doesNotMatch(settingsBlock, /data-cdp-toggle|checkbox|switch-row|cdp-rows|cdp-empty/);
     assert.doesNotMatch(settingsBlock, /data-cdp-master|cdp-master/);
     assert.doesNotMatch(ui, /data-cdp-toggle/);
@@ -317,10 +318,10 @@ describe("CDP lock — gateway with stored deskCdp=true", { concurrency: 1 }, ()
     assert.match(onboard.data.error || "", /调试口|多人/);
   });
 
-  it("rejects a second occupant with 409 CDP_OFF", async () => {
+  it("rejects a second occupant of the full browser with 409 DESKTOP_BUSY", async () => {
     const second = await req(base, "/api/desks/a/open", { method: "POST", cookie: adminCookie });
     assert.equal(second.status, 409);
-    assert.equal(second.data.code, "CDP_OFF");
-    assert.equal(second.data.error, "该账号正在使用中");
+    assert.equal(second.data.code, "DESKTOP_BUSY");
+    assert.match(second.data.error, /其他成员/);
   });
 });

@@ -3,10 +3,13 @@ import assert from "node:assert/strict";
 import {
   applyDeskUpload,
   applyFilesToChooser,
+  acceptMatchesFiles,
   armFileChooser,
   cancelFileChooser,
   classifyDeskFiles,
   createChooserRegistry,
+  chooseFileInputNode,
+  findFileInputNode,
   FILE_EMPTY,
   FILE_NEED_CHAT,
   FILE_TOO_BIG,
@@ -35,6 +38,52 @@ describe("exclusive VNC local file apply", () => {
     assert.equal(safeUploadName("C:\\\\Users\\\\a\\\\报告.docx"), "报告.docx");
     assert.equal(safeUploadName(""), "file");
     assert.equal(deskUploadDir("abC12").startsWith("/tmp/gpc-up-"), true);
+  });
+
+  it("selects a matching ChatGPT file input instead of an image-only input", () => {
+    const pdf = [{ name: "brief.pdf", mime: "application/pdf" }];
+    assert.equal(acceptMatchesFiles("image/*", pdf), false);
+    assert.equal(acceptMatchesFiles(".pdf,.docx", pdf), true);
+    assert.equal(
+      chooseFileInputNode(
+        [
+          { nodeId: 4, accept: ".png,.jpg,image/*" },
+          { nodeId: 5, accept: ".pdf,.docx" },
+        ],
+        pdf,
+      ),
+      5,
+    );
+    assert.equal(chooseFileInputNode([{ nodeId: 6, accept: "image/*" }], [{ name: "x.bin", mime: "" }]), 6);
+  });
+
+  it("prefers the file input in the visible composer over a hidden duplicate", async () => {
+    const files = [{ name: "notes.txt", mime: "text/plain" }];
+    assert.equal(
+      chooseFileInputNode(
+        [
+          { nodeId: 10, accept: "", visible: true },
+          { nodeId: 11, accept: "", visible: false },
+        ],
+        files,
+      ),
+      10,
+    );
+
+    const calls = [];
+    const node = await findFileInputNode(async (method, params) => {
+      calls.push({ method, params });
+      if (method === "DOM.getDocument") return { root: { nodeId: 1 } };
+      if (method === "DOM.querySelectorAll") return { nodeIds: [10, 11] };
+      if (method === "DOM.getAttributes") return { attributes: ["type", "file"] };
+      if (method === "DOM.resolveNode") return { object: { objectId: `input-${params.nodeId}` } };
+      if (method === "Runtime.callFunctionOn") {
+        return { result: { value: params.objectId === "input-10" } };
+      }
+      return {};
+    }, files);
+    assert.equal(node, 10);
+    assert.equal(calls.filter((call) => call.method === "Runtime.releaseObject").length, 2);
   });
 
   it("intercepts the remote chooser and applies local files, or cancels", async () => {
@@ -99,10 +148,13 @@ describe("exclusive VNC local file apply", () => {
         assert.equal(files[0].name, "brief.docx");
         return { paths: ["/tmp/gpc-up-1/brief.docx"], wipe: async () => wiped.push(1) };
       },
+      cleanupDelayMs: 0,
     });
+    await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(out.ok, true);
-    assert.equal(sent[0].method, "DOM.setFileInputFiles");
-    assert.deepEqual(sent[0].params.files, ["/tmp/gpc-up-1/brief.docx"]);
+    const set = sent.find((call) => call.method === "DOM.setFileInputFiles");
+    assert.equal(set.method, "DOM.setFileInputFiles");
+    assert.deepEqual(set.params.files, ["/tmp/gpc-up-1/brief.docx"]);
     assert.deepEqual(wiped, [1]);
   });
 
@@ -125,12 +177,43 @@ describe("exclusive VNC local file apply", () => {
       stage: async () => ({ paths: ["/tmp/gpc-up-1/a.pdf"], wipe: async () => {} }),
     });
     assert.equal(pdf.ok, true);
-    assert.equal(sent[0].method, "DOM.setFileInputFiles");
+    assert.equal(sent.find((call) => call.method === "DOM.setFileInputFiles").method, "DOM.setFileInputFiles");
     const missing = await applyDeskUpload({
       files: [{ name: "a.pdf", mime: "application/pdf", bytes: Buffer.from("%PDF") }],
     });
     assert.equal(missing.ok, false);
     assert.equal(missing.error, FILE_NEED_CHAT);
+  });
+
+  it("falls back from a mismatched pending input to a compatible input", async () => {
+    const sent = [];
+    const out = await applyDeskUpload({
+      files: [{ name: "a.pdf", mime: "application/pdf", bytes: Buffer.from("%PDF") }],
+      targetId: "t-vnc",
+      pending: { backendNodeId: 3, targetId: "t-vnc" },
+      attach: async () => ({
+        cdp: {
+          send: async (method, params) => {
+            sent.push({ method, params });
+            if (method === "DOM.describeNode") return { node: { attributes: ["type", "file", "accept", "image/*"] } };
+            if (method === "DOM.getDocument") return { root: { nodeId: 1 } };
+            if (method === "DOM.querySelectorAll") return { nodeIds: [10, 11] };
+            if (method === "DOM.getAttributes") {
+              return params.nodeId === 10
+                ? { attributes: ["type", "file", "accept", "image/*"] }
+                : { attributes: ["type", "file"] };
+            }
+            return {};
+          },
+        },
+        sessionId: "s",
+        release: async () => {},
+      }),
+      stage: async () => ({ paths: ["/tmp/gpc-up-1/a.pdf"], wipe: async () => {} }),
+    });
+    assert.equal(out.ok, true);
+    const set = sent.find((call) => call.method === "DOM.setFileInputFiles");
+    assert.deepEqual(set.params, { files: ["/tmp/gpc-up-1/a.pdf"], nodeId: 11 });
   });
 
   it("chooser registry hands a pending open to a waiter", async () => {

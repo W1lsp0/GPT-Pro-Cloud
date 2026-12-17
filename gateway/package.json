@@ -4,6 +4,7 @@
   "type": "module",
   "dependencies": {
     "http-proxy": "^1.18.1",
+    "tz-lookup": "6.1.25",
     "ws": "^8.21.3"
   }
 }

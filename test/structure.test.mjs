@@ -17,7 +17,7 @@ describe("standalone product", () => {
     assert.match(compose, /image:\s*ghcr\.io\/jingxuankang\/gpt-pro-cloud-gateway:latest/);
     assert.doesNotMatch(compose, /gpt-pro-cloud-desktop:local|gpt-pro-cloud-gateway:local/);
     assert.match(compose, /\.\/data\/a:\/config/);
-    assert.match(compose, /\.\/data\/b:\/config/);
+    assert.doesNotMatch(compose, /\.\/data\/b:\/config/);
     assert.match(compose, /START_URL: \$\{START_URL:-https:\/\/chatgpt\.com\}/);
     assert.match(compose, /PROXY_URL_OVERRIDE: \$\{PROXY_URL_A:-\}/);
     const proxyInit = readFileSync(resolve(root, "docker/proxy-init.sh"), "utf8");
@@ -60,19 +60,50 @@ describe("standalone product", () => {
   });
 
   it("desktop opens ChatGPT and honors rewritten proxy", () => {
+    const compose = readFileSync(resolve(root, "docker-compose.yml"), "utf8");
     const start = readFileSync(resolve(root, "docker/autostart"), "utf8");
     const init = readFileSync(resolve(root, "docker/proxy-init.sh"), "utf8");
-    assert.match(start, /--app="\$\{START_URL\}"/);
+    const dockerfile = readFileSync(resolve(root, "docker/Dockerfile"), "utf8");
+    assert.match(start, /"\$\{START_URL\}"/);
+    assert.doesNotMatch(start, /--app=/);
     const launch = start.slice(start.indexOf("/usr/bin/chromium"));
     assert.doesNotMatch(launch, /--kiosk/);
-    assert.match(start, /No --kiosk/);
     assert.match(start, /X <= -1000/);
-    assert.match(start, /--start-fullscreen/);
-    assert.match(start, /--user-data-dir=\/config\/chromium/);
+    assert.doesNotMatch(start, /--start-fullscreen/);
+    assert.match(start, /--start-maximized/);
+    assert.match(start, /BROWSER_DATA_DIR=\/config\/chromium/);
+    assert.match(start, /--user-data-dir="\$\{BROWSER_DATA_DIR\}"/);
     assert.doesNotMatch(start, /user-data-dir=\/config\/chromium-/);
-    assert.match(start, /--test-type/);
     assert.match(start, /--proxy-server=/);
+    assert.doesNotMatch(start, /echo.*proxy-server=.*PROXY_URL/);
     assert.match(start, /gpc-proxy-override/);
+    assert.doesNotMatch(start, /--no-sandbox|--test-type/);
+    assert.match(start, /--disable-quic/);
+    assert.match(start, /--force-webrtc-ip-handling-policy=disable_non_proxied_udp/);
+    assert.match(start, /webrtc\["ip_handling_policy"\] = "disable_non_proxied_udp"/);
+    assert.match(start, /webrtc\["multiple_routes_enabled"\] = False/);
+    assert.match(start, /webrtc\["nonproxied_udp_enabled"\] = False/);
+    assert.match(start, /"permissions": \["privacy"\]/);
+    assert.match(start, /webRTCIPHandlingPolicy\.set/);
+    assert.match(start, /privacy\.js/);
+    assert.match(start, /--lang="\$\{BROWSER_LANG\}"/);
+    assert.match(start, /export TZ="\$\{BROWSER_TZ\}"/);
+    assert.match(start, /\.gpc-timezone/);
+    assert.match(start, /\.gpc-locale/);
+    assert.match(start, /intl\["accept_languages"\]/);
+    assert.match(start, /intl\["selected_languages"\]/);
+    assert.match(start, /os\.replace\(tmp, path\)/);
+    assert.doesNotMatch(start, /--remote-allow-origins=\*/);
+    assert.match(dockerfile, /chromium-sandbox="\$\{CHROMIUM_VERSION\}"/);
+    assert.match(dockerfile, /test -u \/usr\/lib\/chromium\/chrome-sandbox/);
+    assert.match(dockerfile, /fcitx5-chinese-addons/);
+    assert.match(dockerfile, /fcitx5-frontend-gtk3/);
+    assert.match(dockerfile, /XMODIFIERS=@im=fcitx/);
+    assert.match(start, /DefaultIM=pinyin/);
+    assert.match(start, /load_session_bus/);
+    assert.match(start, /DBUS_SESSION_BUS_ADDRESS/);
+    assert.match(start, /fcitx5 -d --replace/);
+    assert.match(compose, /cap_add:\s*\n\s*- SYS_ADMIN/);
     assert.match(start, /ENABLE_CDP/);
     assert.match(start, /TAB_SEATS/);
     assert.match(start, /\.gpc-cdp/);
@@ -94,7 +125,7 @@ describe("standalone product", () => {
     const wm = readFileSync(resolve(root, "docker/update-autostart.sh"), "utf8");
     assert.match(wm, /gpc-no-chrome/);
     assert.match(wm, /<decor>no<\/decor>/);
-    assert.match(wm, /<fullscreen>yes<\/fullscreen>/);
+    assert.match(wm, /<fullscreen>no<\/fullscreen>/);
   });
 
   it("gateway is the only entry", () => {
@@ -136,6 +167,14 @@ describe("standalone product", () => {
     assert.match(ui, /\$\{MOD\}\+V/);
     assert.match(ui, /\/api\/desks\/\$\{id\}\/copy/);
     assert.match(ui, /\/api\/desks\/\$\{state\.deskId\}\/share/);
+    assert.match(ui, /id="toggle-ime"/);
+    assert.match(ui, /\/api\/desks\/\$\{state\.deskId\}\/ime/);
+    assert.match(ui, /id="new-workspace"/);
+    assert.match(ui, /openWorkspaceWindow/);
+    assert.match(ui, /workspaceId/);
+    assert.match(gw, /createWorkspaceWindow/);
+    assert.match(gw, /seatForRequest/);
+    assert.doesNotMatch(gw, /createVisibleChatGPTTab/);
     assert.match(ui, /\/api\/desks\/\$\{id\}\/onboard/);
     assert.doesNotMatch(ui, /new-project|project-modal|新项目/);
     assert.match(gw, /18790\/grab/);
@@ -195,13 +234,17 @@ describe("standalone product", () => {
     assert.match(compose, /\/var\/run\/docker\.sock:\/var\/run\/docker\.sock/);
     assert.match(compose, /DESKTOP_TEMPLATE=gpt-pro-cloud-a/);
     assert.match(compose, /desktop-a/);
-    assert.match(compose, /desktop-b/);
+    assert.doesNotMatch(compose, /^\s{2}desktop-b:/m);
     assert.match(gw, /\/api\/setup/);
     assert.match(gw, /hasAdmin/);
     assert.match(ui, /创建管理员/);
+    // A missing onSetup turned the wizard into a native GET form (password in the URL).
+    assert.match(ui, /async function onSetup\(/);
+    assert.match(ui, /api\("\/api\/setup", \{ method: "POST"/);
+    assert.match(ui, /\$?\("#setup-form"\)\.onsubmit = onSetup/);
     assert.match(gw, /setDeskProxy/);
     assert.match(gw, /setAllDeskProxies/);
-    assert.match(gw, /applyDeskProxiesLive/);
+    assert.match(gw, /applyDeskProxyEnvironmentLive/);
     assert.match(gw, /\/api\/admin\/proxies/);
     assert.match(ui, /#\/settings/);
     assert.match(ui, /data-proxy-save/);
@@ -240,6 +283,20 @@ describe("standalone product", () => {
     assert.doesNotMatch(settingsBlock, /多人分屏|暂未开放/);
     assert.match(settingsBlock, /<b>复制粘贴<\/b>/);
     assert.match(settingsBlock, /<b>出口代理<\/b>/);
+    assert.match(settingsBlock, /<b>浏览器环境<\/b>/);
+    assert.match(settingsBlock, /profile\.timezone/);
+    assert.match(settingsBlock, /profile\.locale/);
+    assert.doesNotMatch(settingsBlock, /data-browser-profile-save|data-browser-timezone|data-browser-locale/);
+    assert.match(settingsBlock, /data-browser-auto/);
+    assert.match(settingsBlock, /renderBrowserStatus/);
+    assert.match(ui, /browser-status-refresh/);
+    assert.match(ui, /browser-probe-run/);
+    assert.match(ui, /\/api\/admin\/browser-probe/);
+    assert.match(ui, /publicWebrtcIps/);
+    // Session import lives in the create-account dialog only (see README: "Session 只在创建时导入").
+    assert.doesNotMatch(settingsBlock, /data-session-input|ChatGPT 会话登录/);
+    assert.match(ui, /data-session-import/);
+    assert.match(ui, /\/session`/);
     assert.doesNotMatch(settingsBlock, /data-cdp-toggle|checkbox|switch-row/);
     assert.doesNotMatch(settingsBlock, /data-cdp-master|cdp-master/);
     assert.doesNotMatch(settingsBlock, /assist-note/);
@@ -267,13 +324,50 @@ describe("standalone product", () => {
     assert.match(clipd, /image\//);
     assert.match(clipd, /\/proxy/);
     assert.match(clipd, /gpc-proxy-override/);
+    assert.match(clipd, /\/browser-profile/);
+    assert.match(clipd, /gpc-timezone/);
+    assert.match(clipd, /gpc-locale/);
+    assert.match(clipd, /browser_runtime/);
+    assert.match(clipd, /shlex\.split/);
+    assert.match(clipd, /webrtcLeakMitigation/);
+    assert.match(clipd, /renderer_is_sandboxed/);
+    assert.match(clipd, /gpc-location/);
+    assert.match(clipd, /locationOverride/);
+    assert.match(clipd, /gpc-environment-pending/);
+    assert.match(clipd, /\/proxy-environment/);
     assert.match(clipd, /\/cdp/);
+    assert.match(clipd, /\/ime/);
+    assert.match(clipd, /fcitx5-remote/);
     assert.match(clipd, /gpc-cdp/);
     assert.match(clipd, /kill_chromium/);
     assert.match(clipd, /CHROMIUM_KILL_PATTERNS/);
     assert.match(clipd, /\/usr\/lib\/chromium\/chromium/);
     assert.match(clipd, /user-data-dir=\/config\/chromium/);
     assert.doesNotMatch(clipd, /pkill.*\/usr\/bin\/chromium/);
+    const locationAutostart = readFileSync(resolve(root, "docker/autostart"), "utf8");
+    assert.match(locationAutostart, /gpc-location-extension/);
+    assert.match(locationAutostart, /"world": "MAIN"/);
+    assert.match(locationAutostart, /Navigator\.prototype/);
+    assert.match(locationAutostart, /DEFAULT_BROWSER_TZ="\$\{TZ:-UTC\}"/);
+    assert.match(locationAutostart, /gpc-probe-chromium/);
+    assert.match(locationAutostart, /START_URL=about:blank/);
+    const browserProbe = readFileSync(resolve(root, "lib/browser-probe.mjs"), "utf8");
+    assert.match(browserProbe, /RTCPeerConnection/);
+    assert.match(browserProbe, /IP_LOCATION_URL/);
+    assert.match(browserProbe, /ipCountry/);
+    assert.match(browserProbe, /navigator\.webdriver/);
+    assert.match(browserProbe, /canvasHash/);
+    assert.match(browserProbe, /Target\.closeTarget/);
+    const gateway = readFileSync(resolve(root, "gateway/server.mjs"), "utf8");
+    assert.match(gateway, /\/api\\\/desks\\\/\(\[a-z0-9-\]\+\)\\\/ime/);
+    assert.match(gateway, /\/api\/admin\/browser-probe/);
+    assert.match(gateway, /importChatGptSession/);
+    assert.match(gateway, /\/session\$\/\)/);
+    const sessionImport = readFileSync(resolve(root, "lib/session-import.mjs"), "utf8");
+    assert.match(sessionImport, /Storage\.setCookies/);
+    assert.match(sessionImport, /Network\.deleteCookies/);
+    assert.match(sessionImport, /chatgpt\.com/);
+    assert.match(sessionImport, /openai\.com/);
     const chrome = readFileSync(resolve(root, "lib/chrome.mjs"), "utf8");
     assert.match(chrome, /waitForDesk/);
     assert.match(chrome, /TAB_CLIP_READ/);
@@ -289,10 +383,14 @@ describe("standalone product", () => {
     assert.match(cdp, /Target.getTargets/);
     assert.match(cdp, /createTargetViaHttp/);
     assert.match(cdp, /json\/new/);
+    const gatewayDockerfile = readFileSync(resolve(root, "gateway/Dockerfile"), "utf8");
+    assert.match(gatewayDockerfile, /package-lock\.json/);
+    assert.match(gatewayDockerfile, /proxy-location\.mjs/);
     assert.match(cdp, /newWindow: false/);
     assert.match(cdp, /background: true/);
     assert.match(cdp, /pickUnclaimedChatGPTTarget/);
-    assert.doesNotMatch(cdp, /newWindow: true/);
+    assert.match(cdp, /createWorkspaceWindow/);
+    assert.match(cdp, /newWindow: true/);
     const fwd = readFileSync(resolve(root, "docker/cdp-fwd.py"), "utf8");
     assert.match(fwd, /PUT /);
     assert.match(fwd, /force_connection_close/);
@@ -310,17 +408,16 @@ describe("standalone product", () => {
     const readme = readFileSync(resolve(root, "README.md"), "utf8");
     assert.match(readme, /TAB_SEATS_MAX/);
     assert.match(readme, /Page.startScreencast/);
-    assert.match(readme, /opt-in/i);
-    assert.match(readme, /off by default/i);
+    assert.match(readme, /three-slot pool/);
     assert.match(readme, /ClipboardEvent/);
     assert.doesNotMatch(readme, /Images are not pasted on tab seats/);
-    assert.match(readme, /every occupant including the first/);
+    assert.match(readme, /One member may open several workspaces/);
     assert.doesNotMatch(readme, /second Chrome|second Docker|user-data-dir-\/config\/chromium-/i);
     const zh = readFileSync(resolve(root, "README.zh-CN.md"), "utf8");
     assert.match(zh, /默认关闭/);
     assert.match(zh, /调试口|CDP/);
-    assert.match(zh, /每人都是独立标签/);
-    assert.match(zh, /第一人看整桌/);
+    assert.match(zh, /多个工作(?:台|区)窗口/);
+    assert.match(zh, /同一只.*Chromium/);
     const tabPaste = readFileSync(resolve(root, "lib/tab-paste.mjs"), "utf8");
     assert.match(tabPaste, /ClipboardEvent/);
     assert.match(tabPaste, /document\.activeElement/);
@@ -421,9 +518,8 @@ describe("standalone product", () => {
     assert.match(readme, /cannot open another Chrome tab/i);
     assert.match(zh, /不能再开 Chrome 标签/);
     const wm = readFileSync(resolve(root, "docker/update-autostart.sh"), "utf8");
-    assert.match(wm, /gpc-jail-keys/);
-    assert.match(wm, /C-T/);
-    assert.match(wm, /F12/);
+    assert.doesNotMatch(wm, /gpc-jail-keys/);
+    assert.doesNotMatch(wm, /"C-T"/);
     assert.match(gw, /createParkedChatGPTTab/);
     assert.match(readme, /keeps each member in their own project/i);
     assert.match(readme, /in-page lock/);
@@ -459,5 +555,62 @@ describe("standalone product", () => {
     assert.match(uiDeskCdp, /return false/);
     assert.match(ui, /if \(deskCdpOn\(state\.deskId\)\) ensureWorkspace\(\)/);
     assert.doesNotMatch(ui, /data-cdp-toggle/);
+  });
+
+  it("restarts the browser from the account card and opens a normal browser as a full desktop", () => {
+    const gw = readFileSync(resolve(root, "gateway/server.mjs"), "utf8");
+    const ui = readFileSync(resolve(root, "gateway/web/app.js"), "utf8");
+    const start = readFileSync(resolve(root, "docker/autostart"), "utf8");
+    const clipd = readFileSync(resolve(root, "docker/clipd.py"), "utf8");
+    const init = readFileSync(resolve(root, "docker/proxy-init.sh"), "utf8");
+    const control = readFileSync(resolve(root, "lib/browser-control.mjs"), "utf8");
+    const dockerLib = readFileSync(resolve(root, "lib/docker.mjs"), "utf8");
+    const seats = readFileSync(resolve(root, "lib/seats.mjs"), "utf8");
+
+    // Reset lives on the account card: a stuck browser can be restarted without opening it.
+    assert.match(ui, /data-restart="\$\{esc\(d\.id\)\}"/);
+    assert.match(ui, /data-hard-reset="\$\{esc\(d\.id\)\}"/);
+    assert.doesNotMatch(ui, /id="restart-browser"|id="hard-reset-browser"/);
+    assert.match(ui, /\/browser-reset/);
+    assert.match(gw, /resetDeskBrowserLive/);
+    assert.match(gw, /重启或重置浏览器只有管理员可以执行/);
+    assert.match(control, /deskBrowserControlReady/);
+    assert.match(control, /BROWSER_RESET_MODES/);
+
+    // After a reset nothing is opened automatically.
+    assert.doesNotMatch(ui, /reopenWorkspace/);
+    assert.match(ui, /state\.seatLost/);
+    assert.match(ui, /id="resume-workspace"/);
+    assert.match(start, /gpc-start-blank/);
+    assert.match(clipd, /prevent_session_restore/);
+    assert.match(clipd, /BLANK_PATH/);
+
+    // The whole desktop is served only to the seat holder.
+    assert.match(gw, /function vncSeatOf/);
+    assert.match(gw, /trackVncSocket\(vncSeat\.id, socket\)/);
+
+    // One account, two views: the page window and the full browser from its toolbar.
+    assert.doesNotMatch(ui, /window\.prompt/);
+    assert.doesNotMatch(ui, /new-browser-window/);
+    assert.match(ui, /id="full-browser"/);
+    assert.doesNotMatch(ui, /普通浏览器/);
+    assert.match(ui, /view: "desktop"/);
+    assert.doesNotMatch(ui, /browserType|create-browser-type|data-sharing-toggle/);
+    assert.match(gw, /body\.view === "desktop"/);
+    assert.match(gw, /DESKTOP_SEAT_ID/);
+    assert.match(gw, /showWorkspaceWindows/);
+    assert.match(seats, /heldByDesktopView/);
+
+    // Strict profile separation and a guarded reset on the desktop.
+    assert.match(start, /gpc-browser-kind/);
+    assert.match(start, /chromium-web/);
+    assert.match(start, /gpc-browser-hold/);
+    assert.doesNotMatch(init, /BROWSER_KIND/);
+    assert.match(clipd, /\/browser-kind/);
+    assert.match(clipd, /\/browser-reset/);
+    assert.match(clipd, /wipe_site_data/);
+    assert.match(clipd, /stop_chromium/);
+    assert.match(clipd, /chromium-web/);
+    assert.match(dockerLib, /browserKind/);
   });
 });

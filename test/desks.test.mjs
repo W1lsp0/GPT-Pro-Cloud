@@ -114,6 +114,14 @@ describe("provisionDesk", () => {
     );
     assert.equal(MAX_DESKS, 24);
   });
+
+  it("always provisions an isolated browser profile", async () => {
+    const users = store();
+    const registry = createDeskRegistry(parseInstances("a,b"));
+    await provisionDesk({ users, registry, name: "独立号", sharing: "shared", browserType: "browser", ensure: async () => {} });
+    assert.equal(users.deskSharingOf("c"), "isolated");
+    assert.equal(users.deskTypeOf("c"), "chatgpt");
+  });
 });
 
 describe("retireDesk", () => {

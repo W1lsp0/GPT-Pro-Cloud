@@ -4,9 +4,113 @@ set -u
 
 export LIBGL_ALWAYS_SOFTWARE=1
 export DISPLAY="${DISPLAY:-:1}"
+export GTK_IM_MODULE=fcitx
+export QT_IM_MODULE=fcitx
+export XMODIFIERS=@im=fcitx
+DEFAULT_BROWSER_TZ="${TZ:-UTC}"
+DEFAULT_BROWSER_LANG="${BROWSER_LOCALE:-en-US}"
+BROWSER_HOLD_FILE=/config/.gpc-browser-hold
+
+load_session_bus() {
+    [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && return
+    display_number=${DISPLAY#:}
+    display_number=${display_number%%.*}
+    for bus_file in /config/.dbus/session-bus/*-"${display_number}"; do
+        [ -r "${bus_file}" ] || continue
+        # dbus-launch writes shell assignments for the X display here.
+        # shellcheck source=/dev/null
+        . "${bus_file}"
+        if [ -n "${DBUS_SESSION_BUS_PID:-}" ] && kill -0 "${DBUS_SESSION_BUS_PID}" 2>/dev/null; then
+            export DBUS_SESSION_BUS_ADDRESS DBUS_SESSION_BUS_PID DBUS_SESSION_BUS_WINDOWID
+            return
+        fi
+        unset DBUS_SESSION_BUS_ADDRESS DBUS_SESSION_BUS_PID DBUS_SESSION_BUS_WINDOWID
+    done
+}
+
+start_input_method() {
+    FCITX_DIR=/config/.config/fcitx5
+    mkdir -p "${FCITX_DIR}"
+    if [ ! -s "${FCITX_DIR}/profile" ]; then
+        cat > "${FCITX_DIR}/profile" <<'EOF'
+[Groups/0]
+Name=Default
+Default Layout=us
+DefaultIM=pinyin
+
+[Groups/0/Items/0]
+Name=keyboard-us
+Layout=
+
+[Groups/0/Items/1]
+Name=pinyin
+Layout=
+
+[GroupOrder]
+0=Default
+EOF
+    fi
+    if [ ! -s "${FCITX_DIR}/config" ]; then
+        cat > "${FCITX_DIR}/config" <<'EOF'
+[Hotkey]
+EnumerateWithTriggerKeys=True
+
+[Hotkey/TriggerKeys]
+0=Control+space
+1=Control+Shift+space
+
+[Behavior]
+ActiveByDefault=False
+ShareInputState=All
+PreeditEnabledByDefault=True
+EOF
+    fi
+    if command -v fcitx5 >/dev/null 2>&1 && ! pgrep -x fcitx5 >/dev/null 2>&1; then
+        fcitx5 -d --replace >/tmp/gpc-fcitx5.log 2>&1
+    fi
+}
+
+read_browser_kind() {
+    # A desk is one complete browser with one isolated Profile. The old
+    # browser-kind file came from the temporary ChatGPT/ordinary-browser
+    # split and is ignored after a one-time profile migration.
+    BROWSER_KIND=chatgpt
+    rm -f /config/.gpc-browser-kind
+}
+
+migrate_legacy_browser_profile() {
+    local legacy=/config/chromium-web
+    local main=/config/chromium
+    [ -d "${legacy}" ] || return 0
+    if [ ! -d "${main}" ] || [ -z "$(find "${main}" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]; then
+        rm -rf "${main}"
+        mv "${legacy}" "${main}"
+        echo "[autostart] migrated legacy browser Profile to the unified Profile"
+    else
+        # Keep the old data outside the active Profile instead of merging two
+        # unrelated cookie stores. It can be removed after the operator checks
+        # the unified browser once.
+        mv "${legacy}" "/config/chromium-web.legacy" 2>/dev/null || true
+        echo "[autostart] parked legacy browser Profile outside the active Profile"
+    fi
+}
+
+# clipd 在重置浏览器时先放一个带过期时间的占位文件；过期后自动作废，不会卡死启动。
+browser_hold_active() {
+    [ -f "${BROWSER_HOLD_FILE}" ] || return 1
+    expires=$(head -n1 "${BROWSER_HOLD_FILE}" | tr -dc '0-9')
+    now=$(date +%s)
+    if [ -n "${expires}" ] && [ "${now}" -lt "${expires}" ]; then
+        return 0
+    fi
+    rm -f "${BROWSER_HOLD_FILE}"
+    return 1
+}
 
 # 代理与起始页每次 Chromium 重启时重读（gpc-clipd 改完代理会杀掉 Chromium 触发重启）。
 read_proxy() {
+    read_browser_kind
+    migrate_legacy_browser_profile
     PROXY_URL=""
     START_URL="https://chatgpt.com"
     # shellcheck source=/dev/null
@@ -16,6 +120,189 @@ read_proxy() {
         PROXY_URL=$(head -n1 /config/.gpc-proxy-override | tr -d '[:space:]')
     fi
     START_URL="${START_URL:-https://chatgpt.com}"
+    # ChatGPT is only the default landing page. The same full browser can
+    # navigate to any site, so there is one active Profile directory.
+    BROWSER_DATA_DIR=/config/chromium
+    # 重置之后停在空白页：不再自动打开任何网站，直到下次环境同步完成。
+    if [ -f /config/.gpc-start-blank ]; then
+        START_URL=about:blank
+    fi
+    # 代理已配置但环境还没识别完成（或上一轮同步失败）时，主 Profile 隔离：
+    # 绝不带旧环境打开任何站点。
+    if [ -f /config/.gpc-environment-pending ] || { [ -n "${PROXY_URL}" ] && { [ ! -s /config/.gpc-timezone ] || [ ! -s /config/.gpc-locale ] || [ ! -s /config/.gpc-location ]; }; }; then
+        START_URL=about:blank
+        BROWSER_DATA_DIR=/config/gpc-probe-chromium
+        rm -rf "${BROWSER_DATA_DIR}"
+        : > /config/.gpc-environment-pending
+        echo "[autostart] browser environment pending; main profile quarantined"
+    else
+        rm -rf /config/gpc-probe-chromium
+    fi
+    # 容器重建后 hostname 变了，旧 SingletonLock 会让 Chromium 秒退。
+    rm -f "${BROWSER_DATA_DIR}/SingletonLock" "${BROWSER_DATA_DIR}/SingletonSocket" "${BROWSER_DATA_DIR}/SingletonCookie"
+}
+
+read_browser_profile() {
+    BROWSER_TZ="${DEFAULT_BROWSER_TZ}"
+    BROWSER_LANG="${DEFAULT_BROWSER_LANG}"
+    if [ -s /config/.gpc-timezone ]; then
+        BROWSER_TZ=$(head -n1 /config/.gpc-timezone | tr -d '[:space:]')
+    fi
+    if [ -s /config/.gpc-locale ]; then
+        BROWSER_LANG=$(head -n1 /config/.gpc-locale | tr -d '[:space:]')
+    fi
+    export TZ="${BROWSER_TZ}"
+}
+
+sync_browser_preferences() {
+    BROWSER_LANG="${BROWSER_LANG}" BROWSER_DATA_DIR="${BROWSER_DATA_DIR}" python3 - <<'PY'
+import json
+import os
+from pathlib import Path
+
+path = Path(os.environ["BROWSER_DATA_DIR"]) / "Default" / "Preferences"
+if path.is_file():
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        print(f"[autostart] skip language preference update: {error}")
+        raise SystemExit(0)
+else:
+    data = {}
+language = os.environ.get("BROWSER_LANG", "en-US")
+languages = ",".join(dict.fromkeys((language, language.split("-", 1)[0])))
+intl = data.setdefault("intl", {})
+intl["accept_languages"] = languages
+intl["selected_languages"] = languages
+webrtc = data.setdefault("webrtc", {})
+webrtc["ip_handling_policy"] = "disable_non_proxied_udp"
+webrtc["multiple_routes_enabled"] = False
+webrtc["nonproxied_udp_enabled"] = False
+path.parent.mkdir(parents=True, exist_ok=True)
+tmp = path.with_suffix(".gpc-tmp")
+tmp.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
+os.replace(tmp, path)
+PY
+}
+
+sync_location_extension() {
+    LOCATION_FLAG=""
+    LOCATION_FILE=/config/.gpc-location
+    EXT_DIR=/config/gpc-location-extension
+    if [ ! -s "${LOCATION_FILE}" ]; then
+        rm -rf "${EXT_DIR}"
+        return
+    fi
+    LOCATION_FILE="${LOCATION_FILE}" EXT_DIR="${EXT_DIR}" python3 - <<'PY'
+import json
+import os
+from pathlib import Path
+
+source = Path(os.environ["LOCATION_FILE"])
+target = Path(os.environ["EXT_DIR"])
+try:
+    raw = json.loads(source.read_text(encoding="utf-8"))
+    latitude = float(raw["latitude"])
+    longitude = float(raw["longitude"])
+    accuracy = float(raw.get("accuracy", 50000))
+    if not -90 <= latitude <= 90 or not -180 <= longitude <= 180:
+        raise ValueError("coordinates out of range")
+    if not 1000 <= accuracy <= 200000:
+        raise ValueError("accuracy out of range")
+except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
+    print(f"[autostart] skip location extension: {error}")
+    raise SystemExit(1)
+
+target.mkdir(parents=True, exist_ok=True)
+manifest = {
+    "manifest_version": 3,
+    "name": "GPT-Pro Cloud Fixed Environment",
+    "version": "1.0.0",
+    "description": "Applies the stable location and WebRTC policy selected from the account proxy exit.",
+    "permissions": ["privacy"],
+    "background": {"service_worker": "privacy.js"},
+    "content_scripts": [{
+        "matches": ["http://*/*", "https://*/*"],
+        "js": ["location.js"],
+        "run_at": "document_start",
+        "world": "MAIN",
+        "all_frames": True,
+        "match_about_blank": True,
+    }],
+}
+script = f'''(() => {{
+  const fixed = Object.freeze({{ latitude: {latitude!r}, longitude: {longitude!r}, accuracy: {accuracy!r} }});
+  const position = () => ({{
+    coords: Object.freeze({{
+      latitude: fixed.latitude,
+      longitude: fixed.longitude,
+      accuracy: fixed.accuracy,
+      altitude: null,
+      altitudeAccuracy: null,
+      heading: null,
+      speed: null
+    }}),
+    timestamp: Date.now()
+  }});
+  let nextWatch = 1;
+  const watches = new Map();
+  const geolocation = Object.freeze({{
+    getCurrentPosition(success) {{
+      if (typeof success === "function") setTimeout(() => success(position()), 0);
+    }},
+    watchPosition(success) {{
+      const id = nextWatch++;
+      if (typeof success === "function") watches.set(id, setTimeout(() => success(position()), 0));
+      return id;
+    }},
+    clearWatch(id) {{
+      const timer = watches.get(id);
+      if (timer != null) clearTimeout(timer);
+      watches.delete(id);
+    }}
+  }});
+  try {{
+    Object.defineProperty(Navigator.prototype, "geolocation", {{ configurable: true, get: () => geolocation }});
+  }} catch {{
+    Object.defineProperty(navigator, "geolocation", {{ configurable: true, get: () => geolocation }});
+  }}
+  if (globalThis.Permissions?.prototype?.query) {{
+    const originalQuery = Permissions.prototype.query;
+    Permissions.prototype.query = function(descriptor) {{
+      if (descriptor?.name !== "geolocation") return originalQuery.call(this, descriptor);
+      const status = new EventTarget();
+      Object.defineProperties(status, {{
+        state: {{ enumerable: true, value: "granted" }},
+        onchange: {{ enumerable: true, writable: true, value: null }}
+      }});
+      return Promise.resolve(status);
+    }};
+  }}
+}})();
+'''
+privacy_script = '''async function applyWebRTCPolicy() {
+  try {
+    await chrome.privacy.network.webRTCIPHandlingPolicy.set({
+      value: "disable_non_proxied_udp",
+      scope: "regular"
+    });
+  } catch (error) {
+    console.error("Unable to apply WebRTC IP handling policy", error);
+  }
+}
+chrome.runtime.onInstalled.addListener(applyWebRTCPolicy);
+chrome.runtime.onStartup.addListener(applyWebRTCPolicy);
+applyWebRTCPolicy();
+'''
+(target / "manifest.json").write_text(json.dumps(manifest, separators=(",", ":")), encoding="utf-8")
+(target / "location.js").write_text(script, encoding="utf-8")
+(target / "privacy.js").write_text(privacy_script, encoding="utf-8")
+PY
+    if [ "$?" -eq 0 ]; then
+        LOCATION_FLAG="--load-extension=${EXT_DIR}"
+    else
+        rm -rf "${EXT_DIR}"
+    fi
 }
 
 # Hunch: gateway writes ENABLE_CDP=1 / TAB_SEATS=1 on the container, or
@@ -44,8 +331,11 @@ sync_cdp_fwd() {
     fi
 }
 read_proxy
+read_browser_profile
 read_cdp
 sync_cdp_fwd
+load_session_bus
+start_input_method
 
 if command -v xsettingsd >/dev/null 2>&1; then
     cat > /config/.xsettingsd <<'EOF'
@@ -79,46 +369,47 @@ fi
 # 网关把本机剪贴板（含截图）送到这里，再 xclip + Ctrl+V。不依赖 CDP。
 python3 /usr/local/bin/gpc-clipd >/tmp/gpc-clipd.log 2>&1 &
 
-# 容器重建后 hostname 变了，旧 SingletonLock 会让 Chromium 秒退。
-rm -f /config/chromium/SingletonLock /config/chromium/SingletonSocket /config/chromium/SingletonCookie
-
 while true; do
+    while browser_hold_active; do sleep 1; done
     read_proxy
+    read_browser_profile
     read_cdp
     sync_cdp_fwd
     PROXY_FLAG=""
     if [ -n "${PROXY_URL:-}" ]; then
         PROXY_FLAG="--proxy-server=${PROXY_URL}"
-        echo "[autostart] proxy-server=${PROXY_URL}"
+        echo "[autostart] proxy-server configured"
     fi
     # Always on for the exclusive-VNC file pipe. CDP_ON is leftover 多人分屏.
-    CDP_FLAGS="--remote-debugging-port=9222 --remote-debugging-address=127.0.0.1 --remote-allow-origins=*"
+    CDP_FLAGS="--remote-debugging-port=9222 --remote-debugging-address=127.0.0.1"
     echo "[autostart] file-pipe :9222"
     if [ "${CDP_ON}" = "1" ]; then
         echo "[autostart] cdp=on :9222"
     else
         echo "[autostart] cdp=off (file-pipe still on)"
     fi
-    # No --kiosk: kiosk + --app blocks extra chatgpt.com tabs. Tab seats use
-    # Target.createTarget (new window, parked off-screen). Members stream the
-    # page viewport via CDP, so they never see the tab strip. First-time login
-    # still uses this primary --app window over VNC.
+    sync_browser_preferences
+    sync_location_extension
+    # Use a normal maximized window so the owner can keep several ChatGPT
+    # conversations in visible tabs. Multi-user seats still stream one target
+    # through CDP and do not expose the tab strip.
     echo "[autostart] 启动 Chromium → ${START_URL}"
     /usr/bin/chromium \
-        --no-sandbox \
-        --test-type \
         --no-first-run \
         --no-default-browser-check \
-        --start-fullscreen \
         --start-maximized \
         --password-store=basic \
         --disable-gpu \
         --force-device-scale-factor=1 \
         --disable-background-networking \
-        --user-data-dir=/config/chromium \
+        --disable-quic \
+        --force-webrtc-ip-handling-policy=disable_non_proxied_udp \
+        --lang="${BROWSER_LANG}" \
+        --user-data-dir="${BROWSER_DATA_DIR}" \
         ${CDP_FLAGS} \
-        --app="${START_URL}" \
-        ${PROXY_FLAG}
+        ${LOCATION_FLAG} \
+        ${PROXY_FLAG} \
+        "${START_URL}"
     echo "[autostart] Chromium 退出，2 秒后重启"
     sleep 2
 done
