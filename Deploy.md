@@ -1,88 +1,111 @@
-# Deploy.md — GPT-Pro Cloud
+# GPT-Pro Cloud deployment
 
-## 组成
+This file covers the operational details for the current browser-environment model. The end-user overview is in [README.zh-CN.md](README.zh-CN.md) and [README.md](README.md).
 
-| 容器 | 说明 |
-|---|---|
-| `gpt-pro-cloud-gateway` | 唯一入口 `:36090`，登录、账号选择、团队管理、桌面反代 |
-| `gpt-pro-cloud-a` / `b` | 内置 ChatGPT 席位，各一只独立 Chromium。回环 DevTools 端点用于文件上传管道；`9222/9223` 不映射宿主机，cdp-fwd 只接受 gateway。多人分屏仍默认关闭；开启后同一账号上每个人都走独立分屏标签（含第一人，`TAB_SEATS_MAX`，默认 3），不是第二只浏览器、也不是第二台容器 |
-| `gpt-pro-cloud-<id>` | 面板里添加的额外席位，由 gateway 克隆 `desktop-a`；不写进 compose |
+## Services
 
-持久化数据都在仓库目录下：`./data/<id>`（Chromium profile 与 ChatGPT 登录态）、`./data-panel/`（成员 `users.json`、会话 `sessions.json`、设置，以及 `extraDeskIds`）。两者都被 gitignore。
+| Service | Purpose |
+| --- | --- |
+| `gpt-pro-cloud-gateway` | The only published entry point. It serves authentication, the workbench, administration, workspace streaming, proxy synchronization, and desktop forwarding. |
+| `gpt-pro-cloud-a` | The built-in browser environment. It owns one Chromium process and `/config/chromium`. |
+| `gpt-pro-cloud-<id>` | An extra environment created from `desktop-a` through the Docker Engine API. |
 
-## 添加账户与 Cookie
+The gateway reaches the desktop containers over the Compose network. Chromium DevTools and the desktop control service stay on container-local addresses. The host publishes only the gateway port.
 
-管理员在首页选择「新增浏览器环境」。每个环境都有自己的 Chromium 容器和 `./data/<id>` Profile，默认打开 ChatGPT，但完整浏览器可以自由访问任意网址。创建时可以粘贴这个环境自己的 Session Cookie，或选择 Cookie JSON / 文本文件；Cookie 只写入对应 Profile，不写入 `users.json`，也不会在日志中打印。
+## Persistent data
 
-每个环境的 Profile 天然独立，并绑定一位成员。打开环境后，工作区可以在同一个 Profile 中创建多个窗口，继续使用该环境的固定代理和指纹。它不会访问其他环境的 Cookie。每个环境最多使用 `TAB_SEATS_MAX` 个工作台窗口（默认 3）。
+- `./data/<id>/` contains the Chromium Profile, cookies, cache, site data, and desktop state for one environment.
+- `./data-panel/` contains users, gateway sessions, environment names, proxies, and browser environment profiles.
 
-gateway 需要访问 Docker Engine：compose 已挂载 `/var/run/docker.sock`。拉代码后执行一次 `docker compose up -d` 让挂载生效，之后不必 SSH 改 compose 或 `INSTANCES`。
+Both paths are ignored by Git. Treat the `data` directory as sensitive because it contains browser login state.
 
-额外容器不在 compose 服务列表里，但会加入同一个 compose 网络（别名 `desktop-<id>`），`restart: unless-stopped`。网关启动时会按 `users.json` 里的 `extraDeskIds` 把它们拉起来并接到当前网络。
-
-Cloud / CI 虚拟机通常不跑桌面镜像。请在真实 Docker 宿主机上确认：`docker ps` 出现 `gpt-pro-cloud-<id>`，打开新卡片能进 Chromium 并登录 ChatGPT。
-
-## 启动
-
-仓库公开。默认路径是 clone（或只 curl `docker-compose.yml`）+ `cp .env.example .env` + 拉取 GHCR 镜像，不在本机 `--build`。
+## First deployment
 
 ```bash
-# clone 后：
 cp .env.example .env
-# AUTH_PASSWORD 可选：留空则首次访问走向导创建管理员
-# BIND_ADDR：内网填局域网/VPN 地址；走 Cloudflare Tunnel 时填 127.0.0.1
+# edit .env when you need a non-default bind address, port, or proxy
+docker compose up -d --build
+```
+
+The first visit to `http://127.0.0.1:36090` opens the administrator setup wizard unless `AUTH_PASSWORD` already created an administrator. The gateway needs `/var/run/docker.sock` to create environments added from the management page.
+
+For a published image workflow, use:
+
+```bash
+docker compose pull
+docker compose up -d
 ./scripts/up.sh
-# 等价于 docker compose pull && docker compose up -d
 ```
 
-只拿 compose 时：
+The default images are `ghcr.io/jingxuankang/gpt-pro-cloud-gateway:latest` and `ghcr.io/jingxuankang/gpt-pro-cloud-desktop:latest`. The helper loads `.env`, pulls the GHCR images, and starts Compose. Build locally when the image tag does not match the source tree.
 
-```bash
-curl -fsSLO https://raw.githubusercontent.com/JingxuanKang/GPT-Pro-Cloud/main/docker-compose.yml
-curl -fsSLo .env.example https://raw.githubusercontent.com/JingxuanKang/GPT-Pro-Cloud/main/.env.example
-cp .env.example .env
-docker compose pull && docker compose up -d
+## Browser environment lifecycle
+
+1. The administrator creates an environment and optionally imports its Session Cookie.
+2. The gateway creates a dedicated desktop container and bind-mounted `./data/<id>` directory.
+3. The environment starts at `START_URL`, which defaults to `https://chatgpt.com`.
+4. The member assigned to the environment opens a page workspace or the full browser desktop.
+5. The same Chromium Profile is used while moving between page windows and the complete desktop.
+6. Removing an extra environment stops its container and deletes its bind-mounted data directory.
+
+A normal restart keeps the Profile. A hard reset clears the Profile's cookies, cache, and site data before starting Chromium again.
+
+## Proxy environment synchronization
+
+A proxy can be set globally, per built-in environment, or per environment from Settings. Accepted schemes are `http://`, `https://`, and `socks5://`.
+
+When a proxy is saved or replaced, the gateway clears old proxy-derived fields. A temporary clean Profile requests location data through the new proxy. Only a successful result is written to the main Profile. The result contains the exit country, timezone, BCP 47 locale, and coarse coordinates.
+
+A failed synchronization quarantines the environment on a blank page. The gateway refuses member opens until the administrator retries **Resync current proxy**. This prevents a new route from inheriting the previous route's browser environment.
+
+## Workspace and desktop behavior
+
+The assigned member can use up to `TAB_SEATS_MAX` page workspaces in one environment. Each page workspace streams its own Chromium target. The windows share the environment's Profile, login, proxy, and browser properties.
+
+The full KasmVNC desktop shows the browser chrome and all windows. It is exclusive to the member currently using the environment. Switching between the page view and desktop view keeps the same Chromium process and Profile.
+
+
+## Proxy and browser checks
+
+Settings exposes a runtime check and a live browser probe. They cover the running browser, persistent Profile, `--proxy-server`, timezone, locale, location override, sandbox, QUIC, WebRTC, `navigator.webdriver`, and an environment fingerprint summary.
+
+The project keeps Chromium's native User-Agent, Canvas, and WebGL values. It supplies proxy-aware location and network privacy controls without claiming to spoof every hardware fingerprint field.
+
+## Public access
+
+Use a VPN or an HTTPS tunnel. For Cloudflare Tunnel, bind the gateway to localhost first:
+
+```dotenv
+BIND_ADDR=127.0.0.1
 ```
 
-镜像名：`ghcr.io/jingxuankang/gpt-pro-cloud-gateway:latest`、`ghcr.io/jingxuankang/gpt-pro-cloud-desktop:latest`。pull 失败就本地 `docker compose up -d --build`，或等 `main` 上的发布工作流推完镜像。
-
-打开 `http://127.0.0.1:36090`（或内网地址）完成管理员。每个桌面里的 ChatGPT 登录仍要你自己做一次，没有自动化。公网必须先有管理员再开隧道，见下方。
-
-桌面 Compose 服务带 `SYS_ADMIN`，供 Chromium setuid sandbox 创建内部命名空间；不要删除它，否则 Chromium 会在 Docker 默认 seccomp 下启动失败。Chromium 主进程仍以 `abc` 运行，启动参数没有 `--no-sandbox`。更新到这一版必须执行 `docker compose up -d` 重建内置桌面；gateway 随后会按新模板重建镜像或 capability 已过期的额外账号容器，但保留原 `/config` 目录与登录态。
-
-在设置页保存或更换固定代理会自动触发环境同步，不需要再手动填写时区或语言。系统先清除旧代理派生值并隔离主 ChatGPT Profile，再由临时 Chromium Profile 通过新代理访问 FreeIPAPI，根据出口 IP 写入 IANA 时区、BCP 47 语言和粗粒度经纬度。同步成功才恢复 ChatGPT，临时 Profile 随即删除；同步失败的账号保持暂停，可在「设置 → 浏览器环境」点「重新同步当前代理」重试。该过程会把代理出口 IP 发送给 FreeIPAPI。
-
-## 公网：Cloudflare Tunnel
-
-顺序：启动 → 在本机或局域网建好管理员 → 再开隧道。对公网打开时必须是登录页，不能是首次访问向导。
-
-走隧道时 `BIND_ADDR=127.0.0.1`。若面板已经绑在局域网/VPN 地址上，改完再 `docker compose up -d`。
-
 ```bash
-# 临时域名，不需要自己的域名
 cloudflared tunnel --url http://127.0.0.1:36090
 ```
 
-要固定主机名，把 named tunnel 指到同一个本地端口（需要 Cloudflare 上有域名）。
+Create the administrator before exposing the tunnel. Do not publish the gateway's plain HTTP port directly to the public internet.
 
-把打印出的 `https://` 地址发给队友。部署者用已建好的管理员登录；成员用「团队」页创建的网关用户名/密码，不是 ChatGPT 密码。限流与审计会读 `CF-Connecting-IP`。
-
-## 健康检查
+## Health and logs
 
 ```bash
 curl -fsS http://127.0.0.1:36090/healthz
-```
-
-## 日志
-
-```bash
+docker compose ps
 docker compose logs -f gateway
 docker compose logs -f desktop-a
-docker logs -f gpt-pro-cloud-<id>   # 面板里加出来的额外桌面
+docker logs -f gpt-pro-cloud-<id>
 ```
 
-## 更新与回滚
+The browser environment probe can be run from the gateway container:
 
-更新：部署机 `git pull && ./scripts/up.sh`（拉取 GHCR `:latest`）。开发机改代码仍用 `docker compose up -d --build`。
+```bash
+docker exec -i gpt-pro-cloud-gateway node < scripts/browser-environment-probe.cjs
+```
 
-回滚：部署机 `git checkout <旧 commit>` 后，用该 commit 的 compose 再 `docker compose pull && docker compose up -d`；若当时镜像不可用，则 `docker compose up -d --build`。`data/` 与 `data-panel/` 不随代码回滚，登录态与成员配置保持不变。
+## Updates
+
+```bash
+git pull
+docker compose up -d --build
+```
+
+The `data` and `data-panel` directories are bind mounts and are not replaced by an image rebuild. Back them up before destructive maintenance or a hard reset.

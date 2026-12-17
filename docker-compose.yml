@@ -75,5 +75,4 @@ services:
       PROXY_URL_OVERRIDE: ${PROXY_URL_A:-}
     volumes:
       - ./data/a:/config
-    # Exclusive VNC 的文件管道会开本机调试口（回形针走用户电脑选文件）。
-    # 多人分屏仍关闭。调试口不映射宿主机，cdp-fwd 只接受 gateway。
+    # 文件上传和页面工作台使用容器内调试通道。调试口不映射宿主机，cdp-fwd 只接受 gateway。

@@ -59,56 +59,55 @@ async function open(user) {
 }
 
 async function clear() {
-  for (const item of created.splice(0)) await req(item.user, "/api/presence/leave", { seatId: item.seat.id });
+  for (const user of [0, 1, 2]) await req(user, "/api/presence/leave", {});
+  created.splice(0);
 }
 
-for (const owners of [[0, 0, 0], [0, 0, 1], [0, 1, 2]]) {
-  it(`allocates a shared three-page cap for ${owners.join("+")} and releases only the chosen page`, async () => {
-    for (const owner of owners) assert.equal((await open(owner)).status, 200);
-    const counts = await req(1, "/api/presence");
-    assert.deepEqual(counts.windowCounts, { a: 3 });
-    assert.equal(counts.presence.a.length, new Set(owners).size);
-    for (const user of [0, 1, 2]) assert.equal((await open(user)).code, "SEAT_CAP");
-    const first = created[0];
-    const attached = await req(first.user, "/api/desks/a/open", { workspaceId: first.seat.workspaceId });
-    assert.equal(attached.seat.id, first.seat.id);
-    const alien = await req((first.user + 1) % 3, `/api/desks/a/conversation?seat=${first.seat.id}`);
-    assert.equal(alien.status, 404);
-    await req(first.user, "/api/presence/leave", { seatId: first.seat.id });
-    created.shift();
-    assert.equal((await req(0, "/api/presence")).windowCounts.a, 2);
-    assert.equal((await open(2)).status, 200);
-    await clear();
-  });
-}
+it("allocates three isolated pages to one member and refuses another member", async () => {
+  for (let i = 0; i < 3; i++) assert.equal((await open(1)).status, 200);
+  const counts = await req(1, "/api/presence");
+  assert.deepEqual(counts.windowCounts, { a: 3 });
+  assert.equal(counts.presence.a.length, 1);
+  assert.equal((await open(1)).code, "SEAT_CAP");
+  assert.equal((await open(2)).code, "PROFILE_ISOLATED");
+  const first = created[0];
+  const attached = await req(first.user, "/api/desks/a/open", { workspaceId: first.seat.workspaceId });
+  assert.equal(attached.seat.id, first.seat.id);
+  const alien = await req(2, `/api/desks/a/conversation?seat=${first.seat.id}`);
+  assert.equal(alien.status, 404);
+  await req(first.user, "/api/presence/leave", { seatId: first.seat.id });
+  created.shift();
+  assert.equal((await req(1, "/api/presence")).windowCounts.a, 2);
+  assert.equal((await open(1)).status, 200);
+  await clear();
+});
 
 it("reserves capacity before concurrent browser creation and counts script-created pages too", async () => {
-  const responses = await Promise.all([0, 1, 2, 0, 1].map(open));
+  const responses = await Promise.all([1, 1, 1, 1, 1].map(open));
   assert.equal(responses.filter((r) => r.status === 200).length, 3);
   assert.equal(responses.filter((r) => r.code === "SEAT_CAP").length, 2);
-  const full = await req(0, "/api/desks/a/automation", { prompt: "test", conversationUrl: "https://chatgpt.com/c/12345678" });
+  const full = await req(1, "/api/desks/a/automation", { prompt: "test", conversationUrl: "https://chatgpt.com/c/12345678" });
   assert.equal(full.code, "SEAT_CAP");
   await clear();
-  const job = await req(0, "/api/desks/a/automation", { prompt: "test", conversationUrl: "https://chatgpt.com/c/12345678" });
+  const job = await req(1, "/api/desks/a/automation", { prompt: "test", conversationUrl: "https://chatgpt.com/c/12345678" });
   assert.equal(job.status, 202);
   assert.ok(job.job.workspaceId);
   assert.equal((await req(1, "/api/presence")).windowCounts.a, 1);
-  assert.deepEqual((await req(1, "/api/desks/a/workspaces")).workspaces, []);
-  const mine = (await req(0, "/api/desks/a/workspaces")).workspaces;
+  const mine = (await req(1, "/api/desks/a/workspaces")).workspaces;
   assert.equal(mine.length, 1);
   assert.equal(mine[0].workspaceId, job.job.workspaceId);
-  await req(0, "/api/presence/leave", { seatId: mine[0].seatId });
+  await req(1, "/api/presence/leave", { seatId: mine[0].seatId });
 });
 
 it("returns capacity when automatic page creation fails", async () => {
-  const result = await req(0, "/api/desks/a/automation", { prompt: "test", conversationUrl: "https://chatgpt.com/c/fail12345" });
+  const result = await req(1, "/api/desks/a/automation", { prompt: "test", conversationUrl: "https://chatgpt.com/c/fail12345" });
   assert.equal(result.status, 202);
   let job;
   for (let attempt = 0; attempt < 30; attempt++) {
-    job = (await req(0, `/api/desks/a/automation/${result.job.id}`)).job;
+    job = (await req(1, `/api/desks/a/automation/${result.job.id}`)).job;
     if (job.status === "failed") break;
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   assert.equal(job.status, "failed");
-  assert.equal((await req(0, "/api/presence")).windowCounts.a, 0);
+  assert.equal((await req(1, "/api/presence")).windowCounts.a, 0);
 });
